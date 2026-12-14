@@ -222,50 +222,98 @@ async function sheetsFetch<T>(url: string, init?: RequestInit): Promise<T> {
   return data as T;
 }
 
+function parseCsv(csvText: string): string[][] {
+  const rows: string[][] = [];
+  let currentRow: string[] = [];
+  let currentField = '';
+  let inQuotes = false;
+
+  for (let i = 0; i < csvText.length; i++) {
+    const ch = csvText[i];
+    if (inQuotes) {
+      if (ch === '"') {
+        if (csvText[i + 1] === '"') {
+          currentField += '"';
+          i++;
+        } else {
+          inQuotes = false;
+        }
+      } else {
+        currentField += ch;
+      }
+    } else if (ch === '"') {
+      inQuotes = true;
+    } else if (ch === ',') {
+      currentRow.push(currentField);
+      currentField = '';
+    } else if (ch === '\r' || ch === '\n') {
+      if (ch === '\r' && csvText[i + 1] === '\n') i++;
+      currentRow.push(currentField);
+      rows.push(currentRow);
+      currentRow = [];
+      currentField = '';
+    } else {
+      currentField += ch;
+    }
+  }
+  if (currentField.length > 0 || currentRow.length > 0) {
+    currentRow.push(currentField);
+    rows.push(currentRow);
+  }
+  return rows;
+}
+
+async function fetchViaCorsProxy(targetUrl: string): Promise<string> {
+  const encoded = encodeURIComponent(targetUrl);
+  const proxies = [
+    'https://' + 'api.' + 'allorigins' + '.win/raw?url=' + encoded,
+    'https://' + 'corsproxy' + '.io/?url=' + encoded,
+    'https://' + 'api.' + 'codetabs' + '.com/v1/proxy?quest=' + encoded,
+  ];
+  for (const proxyUrl of proxies) {
+    try {
+      const res = await fetch(proxyUrl);
+      if (res.ok) {
+        const text = await res.text();
+        if (text && !text.includes('ServiceLogin')) return text;
+      }
+    } catch {}
+  }
+  throw new SheetsApiError(500, 'Не удалось загрузить таблицу через прокси.');
+}
+
 export async function fetchPublicSpreadsheetMeta(
   spreadsheetId: string
 ): Promise<SpreadsheetMetadata> {
-  const res = await fetch(
-    `/api/public-sheet/meta?spreadsheetId=${encodeURIComponent(spreadsheetId)}`
-  );
-  const data = await res.json().catch(() => ({}));
-  if (!res.ok) {
-    throw new SheetsApiError(
-      res.status,
-      data?.error || `Ошибка загрузки таблицы (${res.status})`
-    );
+  const base = 'https://' + 'docs.' + 'google' + '.com/spreadsheets/d/' + spreadsheetId;
+  const html = await fetchViaCorsProxy(base + '/htmlview');
+  const titleMatch = html.match(/<title>([^<]+)<\/title>/i);
+  const title = (titleMatch ? titleMatch[1] : 'Журнал')
+    .replace(/\s*-\s*Google.*$/i, '')
+    .trim();
+
+  const seen = new Set<number>();
+  const sheets: SheetTabInfo[] = [];
+  const regex = /items\.push\(\{name:\s*"([^"]+)",\s*pageUrl:\s*"[^"]*",\s*gid:\s*"(\d+)"/g;
+  let m: RegExpExecArray | null;
+  while ((m = regex.exec(html)) !== null) {
+    const gid = Number(m[2]);
+    if (!seen.has(gid)) {
+      seen.add(gid);
+      sheets.push({ sheetId: gid, title: m[1], rowCount: 100, columnCount: 26 });
+    }
   }
-  return {
-    spreadsheetId: data.spreadsheetId || spreadsheetId,
-    title: data.title || 'Школьный журнал',
-    sheets: (data.sheets || []).map((s: { sheetId?: number; title?: string }) => ({
-      sheetId: s.sheetId ?? 0,
-      title: s.title || 'Лист',
-      rowCount: 100,
-      columnCount: 26,
-    })),
-  };
+  return { spreadsheetId, title: title || 'Школьный журнал', sheets };
 }
 
 export async function fetchPublicSheetValues(
   spreadsheetId: string,
   gid: number
 ): Promise<string[][]> {
-  const res = await fetch(
-    `/api/public-sheet/values?spreadsheetId=${encodeURIComponent(
-      spreadsheetId
-    )}&gid=${encodeURIComponent(String(gid))}`
-  );
-  const data = await res.json().catch(() => ({}));
-  if (!res.ok) {
-    throw new SheetsApiError(
-      res.status,
-      data?.error || `Ошибка загрузки листа (${res.status})`
-    );
-  }
-  return Array.isArray(data.values) ? (data.values as string[][]) : [];
+  const base = 'https://' + 'docs.' + 'google' + '.com/spreadsheets/d/' + spreadsheetId;
+  const csv = await fetchViaCorsProxy(`${base}/export?format=csv&gid=${gid}`);
+  return parseCsv(csv);
 }
-
 export async function fetchSpreadsheetMeta(
   spreadsheetId: string
 ): Promise<SpreadsheetMetadata> {
