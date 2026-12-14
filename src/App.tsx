@@ -1,0 +1,699 @@
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import { User } from 'firebase/auth';
+import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
+import {
+  BookOpen,
+  CalendarDays,
+  NotebookPen,
+  SlidersHorizontal,
+} from 'lucide-react';
+import { GradebookView } from './components/GradebookView';
+import { HomeworkView } from './components/HomeworkView';
+import { ScheduleView } from './components/ScheduleView';
+import { SchoolBackdrop } from './components/SchoolBackdrop';
+import { SettingsView } from './components/SettingsView';
+import {
+  AnimationIntensity,
+  APP_THEMES,
+  AppSettings,
+  DailyHabitItem,
+  DEFAULT_SETTINGS,
+  getDaysForPreset,
+  getSubjectStats,
+  HomeworkItem,
+  INITIAL_SCHEDULE_5M,
+} from './data/schoolData';
+import {
+  getAccessToken,
+  getAuthErrorMessage,
+  googleSignIn,
+  initAuth,
+  logout,
+} from './services/googleSheets';
+
+type AppTab = 'schedule' | 'homework' | 'gradebook' | 'settings';
+
+const SETTINGS_STORAGE_KEY = 'atfal_5m_settings_v1';
+const DEFAULT_LINKS_STORAGE_KEY = 'atfal_5m_default_links_v1';
+const HOMEWORK_STORAGE_KEY = 'atfal_5m_homework_v1';
+
+interface SavedDefaultLinks {
+  defaultMeetingUrl?: string;
+  subjectLinks?: Record<string, string>;
+  customLinks?: Array<{ id: string; title: string; url: string }>;
+}
+
+function loadSavedDefaultLinks(): SavedDefaultLinks {
+  try {
+    const raw = localStorage.getItem(DEFAULT_LINKS_STORAGE_KEY);
+    if (!raw) return {};
+    return JSON.parse(raw) as SavedDefaultLinks;
+  } catch {
+    return {};
+  }
+}
+
+function loadSavedSettings(): AppSettings {
+  try {
+    const defaultLinks = loadSavedDefaultLinks();
+    const raw = localStorage.getItem(SETTINGS_STORAGE_KEY);
+    if (!raw) {
+      return {
+        ...DEFAULT_SETTINGS,
+        defaultMeetingUrl:
+          defaultLinks.defaultMeetingUrl ?? DEFAULT_SETTINGS.defaultMeetingUrl,
+        subjectLinks: defaultLinks.subjectLinks ?? DEFAULT_SETTINGS.subjectLinks,
+        customLinks: defaultLinks.customLinks ?? DEFAULT_SETTINGS.customLinks,
+      };
+    }
+    const parsed = JSON.parse(raw) as Partial<AppSettings>;
+    return {
+      ...DEFAULT_SETTINGS,
+      ...parsed,
+      defaultMeetingUrl:
+        parsed.defaultMeetingUrl ||
+        defaultLinks.defaultMeetingUrl ||
+        DEFAULT_SETTINGS.defaultMeetingUrl,
+      subjectLinks:
+        parsed.subjectLinks && Object.keys(parsed.subjectLinks).length > 0
+          ? parsed.subjectLinks
+          : defaultLinks.subjectLinks || DEFAULT_SETTINGS.subjectLinks,
+      customLinks:
+        parsed.customLinks && parsed.customLinks.length > 0
+          ? parsed.customLinks
+          : defaultLinks.customLinks || DEFAULT_SETTINGS.customLinks,
+      className: DEFAULT_SETTINGS.className,
+      weekPreset: DEFAULT_SETTINGS.weekPreset,
+      timeSlots: DEFAULT_SETTINGS.timeSlots,
+    };
+  } catch {
+    return DEFAULT_SETTINGS;
+  }
+}
+
+function loadSavedJson<T>(key: string, fallback: T): T {
+  try {
+    const raw = localStorage.getItem(key);
+    if (!raw) return fallback;
+    return JSON.parse(raw) as T;
+  } catch {
+    return fallback;
+  }
+}
+
+export default function App() {
+  const prefersReduced = useReducedMotion();
+  const [activeTab, setActiveTab] = useState<AppTab>('schedule');
+  const [subjectHint, setSubjectHint] = useState<string | null>(null);
+
+  const schedule = INITIAL_SCHEDULE_5M;
+  const [settings, setSettings] = useState<AppSettings>(loadSavedSettings);
+  const [homework, setHomework] = useState<HomeworkItem[]>(() =>
+    loadSavedJson<HomeworkItem[]>(HOMEWORK_STORAGE_KEY, [])
+  );
+
+  const [user, setUser] = useState<User | null>(null);
+  const [hasToken, setHasToken] = useState<boolean>(() =>
+    Boolean(getAccessToken())
+  );
+  const [isLoggingIn, setIsLoggingIn] = useState(false);
+  const [authNotice, setAuthNotice] = useState<string | null>(null);
+  const [headerClock, setHeaderClock] = useState<string>(() =>
+    new Date().toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit' })
+  );
+
+  const activeTheme = APP_THEMES[settings.theme] || APP_THEMES.sunny;
+  const effectiveIntensity: AnimationIntensity =
+    !settings.enableAnimations || prefersReduced
+      ? 'off'
+      : settings.animationIntensity || 'playful';
+  const shouldAnimate = effectiveIntensity !== 'off';
+  const isPlayful = effectiveIntensity === 'playful';
+
+  useEffect(() => {
+    const id = window.setInterval(() => {
+      setHeaderClock(
+        new Date().toLocaleTimeString('ru-RU', {
+          hour: '2-digit',
+          minute: '2-digit',
+        })
+      );
+    }, 15000);
+    return () => window.clearInterval(id);
+  }, []);
+
+  // Sync dark mode class on <html>
+  useEffect(() => {
+    const root = document.documentElement;
+    if (activeTheme.isDark) {
+      root.classList.add('dark');
+    } else {
+      root.classList.remove('dark');
+    }
+  }, [activeTheme.isDark]);
+
+  useEffect(() => {
+    const unsubscribe = initAuth(
+      (authedUser) => {
+        setUser(authedUser);
+        setHasToken(true);
+        setAuthNotice(null);
+      },
+      (maybeUser) => {
+        setUser(maybeUser);
+        setHasToken(false);
+      }
+    );
+    return () => unsubscribe();
+  }, []);
+
+  const handleLogin = useCallback(async () => {
+    setIsLoggingIn(true);
+    setAuthNotice(null);
+    try {
+      const result = await googleSignIn();
+      setUser(result.user);
+      setHasToken(true);
+    } catch (err) {
+      const { message } = getAuthErrorMessage(err);
+      setAuthNotice(message);
+    } finally {
+      setIsLoggingIn(false);
+    }
+  }, []);
+
+  const handleLogout = useCallback(async () => {
+    await logout();
+    setUser(null);
+    setHasToken(false);
+  }, []);
+
+  const handleAuthExpired = useCallback(() => {
+    setHasToken(false);
+    setAuthNotice('Срок действия сессии Google истёк. Войдите снова.');
+  }, []);
+
+  const handleUpdateSettings = useCallback((patch: Partial<AppSettings>) => {
+    setSettings((prev) => {
+      const next: AppSettings = {
+        ...prev,
+        ...patch,
+        className: DEFAULT_SETTINGS.className,
+        weekPreset: DEFAULT_SETTINGS.weekPreset,
+        timeSlots: DEFAULT_SETTINGS.timeSlots,
+      };
+      try {
+        localStorage.setItem(SETTINGS_STORAGE_KEY, JSON.stringify(next));
+      } catch {
+        // Ignore storage errors
+      }
+      return next;
+    });
+  }, []);
+
+  const handleSaveLinksAsDefault = useCallback(() => {
+    try {
+      const payload: SavedDefaultLinks = {
+        defaultMeetingUrl: settings.defaultMeetingUrl,
+        subjectLinks: settings.subjectLinks,
+        customLinks: settings.customLinks || [],
+      };
+      localStorage.setItem(DEFAULT_LINKS_STORAGE_KEY, JSON.stringify(payload));
+    } catch {
+      // Ignore storage errors
+    }
+  }, [settings.defaultMeetingUrl, settings.subjectLinks, settings.customLinks]);
+
+  const handleUpdateChecklist = useCallback(
+    (items: DailyHabitItem[]) => {
+      handleUpdateSettings({ checklistItems: items });
+    },
+    [handleUpdateSettings]
+  );
+
+  const saveHomework = useCallback((next: HomeworkItem[]) => {
+    setHomework(next);
+    try {
+      localStorage.setItem(HOMEWORK_STORAGE_KEY, JSON.stringify(next));
+    } catch {
+      // Ignore storage errors
+    }
+  }, []);
+
+  const handleResetAll = useCallback(() => {
+    const savedDefaults = loadSavedDefaultLinks();
+    const nextSettings: AppSettings = {
+      ...DEFAULT_SETTINGS,
+      defaultMeetingUrl:
+        savedDefaults.defaultMeetingUrl || settings.defaultMeetingUrl || '',
+      subjectLinks:
+        savedDefaults.subjectLinks &&
+        Object.keys(savedDefaults.subjectLinks).length > 0
+          ? savedDefaults.subjectLinks
+          : settings.subjectLinks,
+      customLinks:
+        savedDefaults.customLinks && savedDefaults.customLinks.length > 0
+          ? savedDefaults.customLinks
+          : settings.customLinks || [],
+    };
+    setSettings(nextSettings);
+    setHomework([]);
+    try {
+      localStorage.setItem(SETTINGS_STORAGE_KEY, JSON.stringify(nextSettings));
+      localStorage.removeItem(HOMEWORK_STORAGE_KEY);
+    } catch {
+      // Ignore storage errors
+    }
+  }, [settings.defaultMeetingUrl, settings.subjectLinks, settings.customLinks]);
+
+  const handleAddHomework = useCallback(
+    (item: Omit<HomeworkItem, 'id' | 'createdAt' | 'completed'>) => {
+      const newItem: HomeworkItem = {
+        ...item,
+        id: `hw-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+        completed: false,
+        createdAt: new Date().toISOString(),
+      };
+      saveHomework([newItem, ...homework]);
+    },
+    [homework, saveHomework]
+  );
+
+  const handleEditHomework = useCallback(
+    (id: string, patch: Partial<Omit<HomeworkItem, 'id' | 'createdAt'>>) => {
+      saveHomework(
+        homework.map((h) => (h.id === id ? { ...h, ...patch } : h))
+      );
+    },
+    [homework, saveHomework]
+  );
+
+  const handleQuickAddHomework = useCallback(
+    (subjectName: string, title: string) => {
+      handleAddHomework({
+        subject: subjectName,
+        title,
+        dueDate: '',
+      });
+    },
+    [handleAddHomework]
+  );
+
+  const handleToggleHomework = useCallback(
+    (id: string) => {
+      saveHomework(
+        homework.map((h) => (h.id === id ? { ...h, completed: !h.completed } : h))
+      );
+    },
+    [homework, saveHomework]
+  );
+
+  const handleDeleteHomework = useCallback(
+    (id: string) => {
+      saveHomework(homework.filter((h) => h.id !== id));
+    },
+    [homework, saveHomework]
+  );
+
+  const handleClearCompletedHomework = useCallback(() => {
+    saveHomework(homework.filter((h) => !h.completed));
+  }, [homework, saveHomework]);
+
+  const handleExportBackup = useCallback(() => {
+    const payload = {
+      version: 3,
+      exportedAt: new Date().toISOString(),
+      settings,
+      homework,
+    };
+    const blob = new Blob([JSON.stringify(payload, null, 2)], {
+      type: 'application/json',
+    });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = `atfal-5m-backup.json`;
+    link.click();
+    URL.revokeObjectURL(url);
+  }, [settings, homework]);
+
+  const handleImportBackup = useCallback(
+    (jsonText: string): boolean => {
+      try {
+        const parsed = JSON.parse(jsonText) as {
+          settings?: Partial<AppSettings>;
+          homework?: HomeworkItem[];
+        };
+        if (parsed.settings) {
+          handleUpdateSettings(parsed.settings);
+        }
+        if (Array.isArray(parsed.homework)) {
+          saveHomework(parsed.homework);
+        }
+        return true;
+      } catch {
+        return false;
+      }
+    },
+    [handleUpdateSettings, saveHomework]
+  );
+
+  const handleOpenGradebookForSubject = useCallback((subjectName: string) => {
+    setSubjectHint(subjectName);
+    setActiveTab('gradebook');
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  }, []);
+
+  const handleHeaderPrimaryAction = () => {
+    if (activeTab === 'gradebook') {
+      setActiveTab('schedule');
+    } else {
+      setActiveTab('gradebook');
+    }
+  };
+
+  const availableSubjects = useMemo(() => {
+    const days = getDaysForPreset(settings.weekPreset);
+    return getSubjectStats(
+      schedule,
+      settings.timeSlots,
+      days,
+      settings.subjectColors
+    ).subjects.map((s) => s.name);
+  }, [schedule, settings.weekPreset, settings.timeSlots, settings.subjectColors]);
+
+  const activeHomeworkCount = useMemo(
+    () => homework.filter((h) => !h.completed).length,
+    [homework]
+  );
+
+  const handleSelectTab = useCallback((tab: AppTab) => {
+    setActiveTab(tab);
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  }, []);
+
+  return (
+    <div className="min-h-screen relative flex flex-col text-[#0E2954] dark:text-slate-100">
+      <SchoolBackdrop
+        theme={activeTheme}
+        showDecorations={settings.showDecorations}
+        enableAnimations={settings.enableAnimations}
+        animationIntensity={effectiveIntensity}
+      />
+
+      {/* Sticky Top Navigation Bar (Poster-matched blue-gold trim, stays at top on tablet & desktop while scrolling) */}
+      <header className="sticky top-0 z-30 border-b-[2.5px] border-[#1D4ED8]/75 dark:border-slate-700 bg-[#FFFDF5]/95 dark:bg-slate-900/95 backdrop-blur-md">
+        <div className="max-w-6xl mx-auto px-4 sm:px-6 h-14 md:h-16 flex items-center justify-between gap-3 md:gap-6">
+          {/* Zone 1: Brand Wordmark + golden 5М poster pill + subtle live clock */}
+          <div className="flex items-center gap-2 min-w-0">
+            <a
+              href="#top"
+              onClick={(e) => {
+                e.preventDefault();
+                handleSelectTab('schedule');
+              }}
+              className="inline-flex items-center gap-2 whitespace-nowrap shrink-0"
+            >
+              <span className="font-display font-black text-lg md:text-xl tracking-tight text-[#0E2954] dark:text-white">
+                {settings.schoolName}
+              </span>
+              <span
+                className="inline-flex items-center px-2 py-0.5 rounded-full border-2 border-[#0E2954] dark:border-amber-300 font-display font-black text-xs text-[#0E2954] shadow-2xs"
+                style={{ backgroundColor: activeTheme.frameOuterHex }}
+              >
+                5М
+              </span>
+            </a>
+            {settings.showLiveClock && (
+              <span className="font-mono-tabular text-xs font-bold text-[#475569] dark:text-slate-400 whitespace-nowrap">
+                · {headerClock}
+              </span>
+            )}
+          </div>
+
+          {/* Zone 2: Tablet & Desktop top navigation links (sticky while scrolling) */}
+          <nav
+            aria-label="Основная навигация"
+            className="hidden md:flex items-center gap-4 lg:gap-7"
+          >
+            {(
+              [
+                { id: 'schedule', label: 'Расписание' },
+                {
+                  id: 'homework',
+                  label:
+                    activeHomeworkCount > 0
+                      ? `Дневник ДЗ (${activeHomeworkCount})`
+                      : 'Дневник ДЗ',
+                },
+                { id: 'gradebook', label: 'Журнал' },
+                { id: 'settings', label: 'Настройки' },
+              ] as const
+            ).map((navItem) => {
+              const isActive = activeTab === navItem.id;
+              return (
+                <button
+                  key={navItem.id}
+                  type="button"
+                  onClick={() => handleSelectTab(navItem.id)}
+                  className={`relative py-1.5 px-1 text-xs lg:text-sm font-bold transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                    isActive
+                      ? 'text-[#0E2954] dark:text-white'
+                      : 'text-[#475569] dark:text-slate-400 hover:text-[#1D4ED8] dark:hover:text-white'
+                  }`}
+                >
+                  {navItem.label}
+                  {isActive && (
+                    <motion.span
+                      layoutId={shouldAnimate ? 'desktop-nav-underline' : undefined}
+                      transition={{ type: 'spring', stiffness: 440, damping: 32 }}
+                      className="absolute left-0 right-0 -bottom-0.5 h-[3px] rounded-full bg-[#1D4ED8] dark:bg-[#FFD43B]"
+                    />
+                  )}
+                </button>
+              );
+            })}
+          </nav>
+
+          {/* Zone 3: Single Primary Action */}
+          <div className="flex items-center shrink-0">
+            <motion.button
+              type="button"
+              whileHover={shouldAnimate ? { scale: 1.04 } : undefined}
+              whileTap={shouldAnimate ? { scale: 0.95 } : undefined}
+              onClick={handleHeaderPrimaryAction}
+              className="inline-flex items-center gap-1.5 sm:gap-2 px-3 sm:px-4 py-1.5 sm:py-2 text-xs font-extrabold bg-[#FFE135] border-2 border-[#0E2954] text-[#0E2954] rounded-full hover:brightness-95 transition-all whitespace-nowrap shrink-0 cursor-pointer shadow-2xs"
+            >
+              <BookOpen className="w-3.5 h-3.5" />
+              <span className="sm:hidden">
+                {activeTab === 'gradebook' ? 'Уроки' : 'Журнал'}
+              </span>
+              <span className="hidden sm:inline">
+                {activeTab === 'gradebook' ? 'К расписанию' : 'Открыть журнал'}
+              </span>
+            </motion.button>
+          </div>
+        </div>
+      </header>
+
+      {/* Main Content */}
+      <main
+        id="top"
+        className="relative z-10 flex-1 max-w-6xl w-full mx-auto px-4 sm:px-6 py-6 sm:py-8"
+      >
+        {authNotice && activeTab !== 'gradebook' && (
+          <div className="mb-6 p-3.5 rounded-2xl bg-[#FEF2F2] border border-[#FCA5A5] text-[#991B1B] text-sm flex items-center justify-between gap-3">
+            <span>{authNotice}</span>
+            <button
+              type="button"
+              onClick={() => setAuthNotice(null)}
+              className="text-xs font-semibold underline cursor-pointer"
+            >
+              Скрыть
+            </button>
+          </div>
+        )}
+
+        <AnimatePresence mode="wait">
+          <motion.div
+            key={activeTab}
+            initial={
+              shouldAnimate
+                ? isPlayful
+                  ? { opacity: 0, y: 14, scale: 0.985 }
+                  : { opacity: 0, y: 8 }
+                : false
+            }
+            animate={{ opacity: 1, y: 0, scale: 1 }}
+            exit={
+              shouldAnimate
+                ? isPlayful
+                  ? { opacity: 0, y: -10, scale: 0.99 }
+                  : { opacity: 0, y: -6 }
+                : undefined
+            }
+            transition={{ duration: isPlayful ? 0.24 : 0.16 }}
+          >
+            {activeTab === 'schedule' && (
+              <ScheduleView
+                schedule={schedule}
+                settings={settings}
+                frameColorHex={activeTheme.frameOuterHex}
+                homework={homework}
+                onOpenGradebookForSubject={handleOpenGradebookForSubject}
+                onQuickAddHomework={handleQuickAddHomework}
+                onOpenHomeworkTab={() => setActiveTab('homework')}
+                onUpdateChecklist={handleUpdateChecklist}
+                onUpdateSubjectLink={(subjectName, url) =>
+                  handleUpdateSettings({
+                    subjectLinks: {
+                      ...settings.subjectLinks,
+                      [subjectName]: url,
+                    },
+                  })
+                }
+              />
+            )}
+
+            {activeTab === 'homework' && (
+              <HomeworkView
+                homework={homework}
+                onAddHomework={handleAddHomework}
+                onEditHomework={handleEditHomework}
+                onToggleHomework={handleToggleHomework}
+                onDeleteHomework={handleDeleteHomework}
+                onClearCompletedHomework={handleClearCompletedHomework}
+                availableSubjects={availableSubjects}
+                enableAnimations={settings.enableAnimations}
+                animationIntensity={effectiveIntensity}
+                borderStyle={settings.borderStyle}
+                defaultTimerMins={settings.pomodoroWorkMins || 25}
+                enableSound={settings.enableSound}
+                subjectColors={settings.subjectColors}
+                frameColorHex={activeTheme.frameOuterHex}
+              />
+            )}
+
+            {activeTab === 'gradebook' && (
+              <GradebookView
+                user={user}
+                hasToken={hasToken}
+                isLoggingIn={isLoggingIn}
+                onLogin={handleLogin}
+                onLogout={handleLogout}
+                onAuthExpired={handleAuthExpired}
+                authNotice={authNotice}
+                subjectHint={subjectHint}
+                onClearSubjectHint={() => setSubjectHint(null)}
+                frameColorHex={activeTheme.frameOuterHex}
+                enableAnimations={settings.enableAnimations}
+                animationIntensity={effectiveIntensity}
+                borderStyle={settings.borderStyle}
+              />
+            )}
+
+            {activeTab === 'settings' && (
+              <SettingsView
+                settings={settings}
+                onUpdateSettings={handleUpdateSettings}
+                onResetAll={handleResetAll}
+                onExportBackup={handleExportBackup}
+                onImportBackup={handleImportBackup}
+                onSaveLinksAsDefault={handleSaveLinksAsDefault}
+              />
+            )}
+          </motion.div>
+        </AnimatePresence>
+      </main>
+
+      {/* Clean Footer with safe bottom spacing above mobile dock */}
+      <footer className="relative z-10 border-t border-[#DCE8F5] dark:border-slate-800 bg-[#FFFDF5]/85 dark:bg-slate-900/85 pt-4 pb-24 md:pb-4 px-4 sm:px-6">
+        <div className="max-w-6xl mx-auto flex flex-col sm:flex-row items-center justify-between gap-2 text-xs text-[#475569] dark:text-slate-400">
+          <span>
+            Онлайн-школа {settings.schoolName} · {settings.className}
+          </span>
+          <span>
+            Расписание онлайн-уроков, дневник ДЗ и журнал с Google Таблицами
+          </span>
+        </div>
+      </footer>
+
+      {/* Fixed Bottom Dock Panel on Mobile Phones (< md) in Poster Style */}
+      <nav
+        aria-label="Нижняя док-панель"
+        className="md:hidden no-print fixed bottom-2.5 inset-x-2.5 z-40 flex justify-center pointer-events-none pb-[env(safe-area-inset-bottom)]"
+      >
+        <div
+          className="pointer-events-auto w-full max-w-md p-1 rounded-[1.4rem] border-[2.5px] border-[#1D4ED8] dark:border-slate-600 shadow-[0_10px_28px_rgba(14,41,84,0.22)]"
+          style={{ backgroundColor: activeTheme.frameOuterHex }}
+        >
+          <div className="grid grid-cols-4 gap-1 p-1 rounded-[1.1rem] bg-[#FFFDF5]/95 dark:bg-slate-900/95 border-2 border-[#0E2954]/85 dark:border-slate-700 backdrop-blur-md">
+            {(
+              [
+                {
+                  id: 'schedule' as const,
+                  label: 'Расписание',
+                  Icon: CalendarDays,
+                },
+                {
+                  id: 'homework' as const,
+                  label: 'Дневник ДЗ',
+                  Icon: NotebookPen,
+                  badge: activeHomeworkCount,
+                },
+                {
+                  id: 'gradebook' as const,
+                  label: 'Журнал',
+                  Icon: BookOpen,
+                },
+                {
+                  id: 'settings' as const,
+                  label: 'Настройки',
+                  Icon: SlidersHorizontal,
+                },
+              ] as Array<{
+                id: AppTab;
+                label: string;
+                Icon: typeof CalendarDays;
+                badge?: number;
+              }>
+            ).map(({ id, label, Icon, badge }) => {
+              const isActive = activeTab === id;
+              return (
+                <button
+                  key={id}
+                  type="button"
+                  onClick={() => handleSelectTab(id)}
+                  className={`relative flex flex-col items-center justify-center gap-0.5 py-2 px-1 rounded-xl transition-colors cursor-pointer ${
+                    isActive
+                      ? 'text-[#0E2954]'
+                      : 'text-[#475569] dark:text-slate-300 hover:bg-[#E5F6FE] dark:hover:bg-slate-800'
+                  }`}
+                >
+                  {isActive && (
+                    <motion.span
+                      layoutId={shouldAnimate ? 'dock-active-pill' : undefined}
+                      transition={{ type: 'spring', stiffness: 420, damping: 30 }}
+                      className="absolute inset-0 rounded-xl bg-[#FFE135] border border-[#0E2954] shadow-xs"
+                    />
+                  )}
+                  <span className="relative z-10 flex items-center justify-center">
+                    <Icon className="w-4 h-4 shrink-0" />
+                    {badge !== undefined && badge > 0 && (
+                      <span className="absolute -top-1.5 -right-2 min-w-[15px] h-[15px] px-1 rounded-full bg-[#EF4444] text-white font-mono-tabular text-[9px] font-bold flex items-center justify-center">
+                        {badge > 9 ? '9+' : badge}
+                      </span>
+                    )}
+                  </span>
+                  <span className="relative z-10 text-[10px] font-extrabold leading-tight truncate">
+                    {label}
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      </nav>
+    </div>
+  );
+}

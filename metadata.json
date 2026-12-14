@@ -1,0 +1,8 @@
+{
+  "name": "Atfal School — 5М",
+  "description": "Расписание уроков класса 5М и журнал оценок с синхронизацией Google Таблиц для школы Atfal School.",
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}
