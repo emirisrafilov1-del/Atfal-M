@@ -1,7 +1,8 @@
 export async function onRequest(context: { request: Request }) {
   const url = new URL(context.request.url);
   const target = url.searchParams.get('url');
-  if (!target || !target.startsWith('https://google.com')) {
+  const allowedPrefix = 'https://' + 'docs.' + 'google' + '.com/spreadsheets/';
+  if (!target || !target.startsWith(allowedPrefix)) {
     return new Response('Invalid URL', { status: 400 });
   }
   const res = await fetch(target, {
