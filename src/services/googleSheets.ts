@@ -264,22 +264,12 @@ function parseCsv(csvText: string): string[][] {
 }
 
 async function fetchViaCorsProxy(targetUrl: string): Promise<string> {
-  const encoded = encodeURIComponent(targetUrl);
-  const proxies = [
-    'https://' + 'api.' + 'allorigins' + '.win/raw?url=' + encoded,
-    'https://' + 'corsproxy' + '.io/?url=' + encoded,
-    'https://' + 'api.' + 'codetabs' + '.com/v1/proxy?quest=' + encoded,
-  ];
-  for (const proxyUrl of proxies) {
-    try {
-      const res = await fetch(proxyUrl);
-      if (res.ok) {
-        const text = await res.text();
-        if (text && !text.includes('ServiceLogin')) return text;
-      }
-    } catch {}
+  const res = await fetch('/api/sheet?url=' + encodeURIComponent(targetUrl));
+  if (res.ok) {
+    const text = await res.text();
+    if (text && !text.includes('ServiceLogin')) return text;
   }
-  throw new SheetsApiError(500, 'Не удалось загрузить таблицу через прокси.');
+  throw new SheetsApiError(500, 'Не удалось загрузить таблицу.');
 }
 
 export async function fetchPublicSpreadsheetMeta(
