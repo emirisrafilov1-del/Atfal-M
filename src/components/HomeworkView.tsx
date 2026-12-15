@@ -7,6 +7,7 @@ import {
   ChevronUp,
   Clock,
   Coffee,
+  HelpCircle,
   Minus,
   Pause,
   Pencil,
@@ -30,6 +31,7 @@ import {
   playChimeSound,
   SubjectColorKey,
 } from '../data/schoolData';
+import { AppHelpModal } from './AppHelpModal';
 import { PosterFrame, PosterHeroHeader } from './PosterHeader';
 
 interface HomeworkViewProps {
@@ -91,6 +93,7 @@ export const HomeworkView: React.FC<HomeworkViewProps> = ({
   const [priority, setPriority] = useState<HomeworkPriority>('normal');
   const [category, setCategory] = useState('Упражнение');
   const [showExtraFields, setShowExtraFields] = useState(false);
+  const [showHelpModal, setShowHelpModal] = useState(false);
 
   const [editingId, setEditingId] = useState<string | null>(null);
   const [editTitle, setEditTitle] = useState('');
@@ -419,7 +422,7 @@ export const HomeworkView: React.FC<HomeworkViewProps> = ({
             innerClassName="p-4 sm:p-6"
           >
             <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 mb-4">
-              <div>
+              <div className="min-w-0">
                 <h2 className="font-display font-black text-xl sm:text-2xl text-[#0E2954] dark:text-white">
                   Список заданий по полкам
                 </h2>
@@ -433,18 +436,31 @@ export const HomeworkView: React.FC<HomeworkViewProps> = ({
                     {completedCount}/{homework.length}
                   </span>
                 </p>
+                <p className="text-[11px] text-[#64748B] dark:text-slate-400 mt-1">
+                  Подсказка: нажми на квадратик слева от задания, чтобы зачеркнуть его. Всё сохраняется на твоём устройстве.
+                </p>
               </div>
 
-              {completedCount > 0 && (
-                <motion.button
+              <div className="flex flex-wrap items-center gap-2 shrink-0 self-start">
+                <button
                   type="button"
-                  whileTap={shouldAnimate ? { scale: 0.95 } : undefined}
-                  onClick={onClearCompletedHomework}
-                  className="px-3 py-1.5 text-xs font-semibold text-[#475569] dark:text-slate-300 bg-[#F1F5F9] dark:bg-slate-800 rounded-xl hover:bg-[#E2E8F0] cursor-pointer whitespace-nowrap self-start"
+                  onClick={() => setShowHelpModal(true)}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-bold text-[#1D4ED8] dark:text-sky-300 bg-[#E5F6FE] dark:bg-sky-950/60 border border-[#1D4ED8]/35 dark:border-sky-700 rounded-xl hover:bg-[#D5EFFC] cursor-pointer whitespace-nowrap"
                 >
-                  Удалить выполненные
-                </motion.button>
-              )}
+                  <HelpCircle className="w-3.5 h-3.5" />
+                  Подсказки
+                </button>
+                {completedCount > 0 && (
+                  <motion.button
+                    type="button"
+                    whileTap={shouldAnimate ? { scale: 0.95 } : undefined}
+                    onClick={onClearCompletedHomework}
+                    className="px-3 py-1.5 text-xs font-semibold text-[#475569] dark:text-slate-300 bg-[#F1F5F9] dark:bg-slate-800 rounded-xl hover:bg-[#E2E8F0] cursor-pointer whitespace-nowrap"
+                  >
+                    Удалить выполненные
+                  </motion.button>
+                )}
+              </div>
             </div>
 
             {homework.length > 0 && (
@@ -789,10 +805,10 @@ export const HomeworkView: React.FC<HomeworkViewProps> = ({
                 ? 'Таймер учёбы (без отвлечений)'
                 : 'Перемена и отдых'}
             </h2>
-            <p className="mt-1 text-xs text-[#475569] dark:text-slate-400">
+            <p className="mt-1 text-xs text-[#475569] dark:text-slate-400 leading-relaxed">
               {timerMode === 'study'
-                ? 'Выберите время и нажмите «Начать» — когда время выйдет, прозвучит мягкий сигнал.'
-                : 'Отдохните от экрана, разомнитесь и попейте воды.'}
+                ? 'Совет: выбери 25 минут, делай уроки не отвлекаясь, а после сигнала переключись на «Перемену» (10 мин).'
+                : 'Отдохни от экрана, разомнись и попей воды перед следующим заданием.'}
             </p>
 
             {/* Preset Pills */}
@@ -880,21 +896,23 @@ export const HomeworkView: React.FC<HomeworkViewProps> = ({
                 <button
                   type="button"
                   onClick={() => selectPreset(timerMinutesPreset - 5)}
-                  className="p-1.5 rounded-lg bg-white dark:bg-slate-900 border border-[#CBD8E6] dark:border-slate-700 text-[#0E2954] dark:text-slate-200 hover:bg-[#E5F6FE] cursor-pointer"
+                  className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-white dark:bg-slate-900 border border-[#CBD8E6] dark:border-slate-700 text-[11px] font-bold text-[#0E2954] dark:text-slate-200 hover:bg-[#E5F6FE] cursor-pointer"
                   aria-label="Уменьшить на 5 минут"
                 >
-                  <Minus className="w-3.5 h-3.5" />
+                  <Minus className="w-3 h-3" />
+                  5 мин
                 </button>
-                <span className="text-xs font-mono-tabular font-bold text-[#475569] dark:text-slate-300">
+                <span className="text-xs font-mono-tabular font-bold text-[#475569] dark:text-slate-300 px-1">
                   {timerMinutesPreset} мин
                 </span>
                 <button
                   type="button"
                   onClick={() => selectPreset(timerMinutesPreset + 5)}
-                  className="p-1.5 rounded-lg bg-white dark:bg-slate-900 border border-[#CBD8E6] dark:border-slate-700 text-[#0E2954] dark:text-slate-200 hover:bg-[#E5F6FE] cursor-pointer"
+                  className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-white dark:bg-slate-900 border border-[#CBD8E6] dark:border-slate-700 text-[11px] font-bold text-[#0E2954] dark:text-slate-200 hover:bg-[#E5F6FE] cursor-pointer"
                   aria-label="Увеличить на 5 минут"
                 >
-                  <Plus className="w-3.5 h-3.5" />
+                  <Plus className="w-3 h-3" />
+                  5 мин
                 </button>
               </div>
 
@@ -951,6 +969,12 @@ export const HomeworkView: React.FC<HomeworkViewProps> = ({
           </PosterFrame>
         </div>
       </div>
+
+      <AppHelpModal
+        isOpen={showHelpModal}
+        onClose={() => setShowHelpModal(false)}
+        initialSection="homework"
+      />
     </div>
   );
 };

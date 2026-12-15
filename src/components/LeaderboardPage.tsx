@@ -224,12 +224,12 @@ export const LeaderboardPage: React.FC<LeaderboardPageProps> = ({
             </div>
           </div>
 
-          <div className="flex items-center gap-2 w-full md:w-auto">
+          <div className="flex items-center gap-2 w-full md:w-auto min-w-0">
             <select
               value={myStudentName}
               onChange={(e) => handleSelectMyName(e.target.value)}
               aria-label="Выберите себя в списке класса"
-              className="flex-1 md:flex-none md:min-w-[230px] px-3.5 py-2 text-xs sm:text-sm font-semibold text-[#0E2954] dark:text-white bg-[#F8FBFE] dark:bg-slate-800 border border-[#CBD8E6] dark:border-slate-700 rounded-xl focus:outline-none focus:border-[#1D4ED8] cursor-pointer"
+              className="flex-1 min-w-0 md:flex-none md:min-w-[230px] px-3.5 py-2 text-xs sm:text-sm font-semibold text-[#0E2954] dark:text-white bg-[#F8FBFE] dark:bg-slate-800 border border-[#CBD8E6] dark:border-slate-700 rounded-xl focus:outline-none focus:border-[#1D4ED8] cursor-pointer"
             >
               <option value="">Выберите ученика...</option>
               {studentNames.map((name) => (

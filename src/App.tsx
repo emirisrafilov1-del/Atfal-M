@@ -427,7 +427,7 @@ export default function App() {
   }, []);
 
   return (
-    <div className="min-h-screen relative flex flex-col overflow-x-hidden text-[#0E2954] dark:text-slate-100">
+    <div className="min-h-screen relative flex flex-col overflow-x-clip text-[#0E2954] dark:text-slate-100">
       <SchoolBackdrop
         theme={activeTheme}
         showDecorations={settings.showDecorations}
@@ -435,40 +435,40 @@ export default function App() {
         animationIntensity={effectiveIntensity}
       />
 
-      {/* Sticky Top Navigation Bar (Poster-matched blue-gold trim, stays at top on tablet & desktop while scrolling) */}
+      {/* Sticky Top Navigation Bar (Poster-matched blue-gold trim, stays at top on desktop while scrolling) */}
       <header className="sticky top-0 z-30 border-b-[2.5px] border-[#1D4ED8]/75 dark:border-slate-700 bg-[#FFFDF5]/95 dark:bg-slate-900/95 backdrop-blur-md">
-        <div className="max-w-6xl mx-auto px-4 sm:px-6 h-14 md:h-16 flex items-center justify-between gap-3 md:gap-6">
+        <div className="max-w-6xl mx-auto px-3 sm:px-6 h-14 lg:h-16 flex items-center justify-between gap-2 lg:gap-4">
           {/* Zone 1: Brand Wordmark + golden 5М poster pill + subtle live clock */}
-          <div className="flex items-center gap-2 min-w-0">
+          <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
             <a
               href="#top"
               onClick={(e) => {
                 e.preventDefault();
                 handleSelectTab('schedule');
               }}
-              className="inline-flex items-center gap-2 whitespace-nowrap shrink-0"
+              className="inline-flex items-center gap-1.5 sm:gap-2 whitespace-nowrap shrink-0"
             >
-              <span className="font-display font-black text-lg md:text-xl tracking-tight text-[#0E2954] dark:text-white">
+              <span className="font-display font-black text-base sm:text-lg lg:text-xl tracking-tight text-[#0E2954] dark:text-white">
                 {settings.schoolName}
               </span>
               <span
-                className="inline-flex items-center px-2 py-0.5 rounded-full border-2 border-[#0E2954] dark:border-amber-300 font-display font-black text-xs text-[#0E2954] shadow-2xs"
+                className="inline-flex items-center px-1.5 sm:px-2 py-0.5 rounded-full border-2 border-[#0E2954] dark:border-amber-300 font-display font-black text-[11px] sm:text-xs text-[#0E2954] shadow-2xs"
                 style={{ backgroundColor: activeTheme.frameOuterHex }}
               >
                 5М
               </span>
             </a>
             {settings.showLiveClock && (
-              <span className="font-mono-tabular text-xs font-bold text-[#475569] dark:text-slate-400 whitespace-nowrap">
+              <span className="hidden sm:inline font-mono-tabular text-xs font-bold text-[#475569] dark:text-slate-400 whitespace-nowrap shrink-0">
                 · {headerClock}
               </span>
             )}
           </div>
 
-          {/* Zone 2: Tablet & Desktop top navigation links (sticky while scrolling) */}
+          {/* Zone 2: Desktop top navigation links (1024px+ so tablets never collide with brand/action) */}
           <nav
             aria-label="Основная навигация"
-            className="hidden md:flex items-center gap-4 lg:gap-7"
+            className="hidden lg:flex items-center gap-4 xl:gap-6 min-w-0"
           >
             {(
               [
@@ -517,9 +517,9 @@ export default function App() {
               whileHover={shouldAnimate ? { scale: 1.04 } : undefined}
               whileTap={shouldAnimate ? { scale: 0.95 } : undefined}
               onClick={handleHeaderPrimaryAction}
-              className="inline-flex items-center gap-1.5 sm:gap-2 px-3 sm:px-4 py-1.5 sm:py-2 text-xs font-extrabold bg-[#FFE135] border-2 border-[#0E2954] text-[#0E2954] rounded-full hover:brightness-95 transition-all whitespace-nowrap shrink-0 cursor-pointer shadow-2xs"
+              className="inline-flex items-center gap-1.5 sm:gap-2 px-2.5 sm:px-4 py-1.5 sm:py-2 text-xs font-extrabold bg-[#FFE135] border-2 border-[#0E2954] text-[#0E2954] rounded-full hover:brightness-95 transition-all whitespace-nowrap shrink-0 cursor-pointer shadow-2xs"
             >
-              <BookOpen className="w-3.5 h-3.5" />
+              <BookOpen className="w-3.5 h-3.5 shrink-0" />
               <span className="sm:hidden">
                 {activeTab === 'gradebook' ? 'Уроки' : 'Журнал'}
               </span>
@@ -534,9 +534,9 @@ export default function App() {
       {/* Main Content */}
       <main
         id="top"
-        className="relative z-10 flex-1 max-w-6xl w-full mx-auto px-4 sm:px-6 py-6 sm:py-8"
+        className="relative z-10 flex-1 min-w-0 max-w-6xl w-full mx-auto px-3 sm:px-6 py-4 sm:py-8"
       >
-        <PWAInstallBanner />
+        <PWAInstallBanner hidden={activeTab === 'schedule'} />
         {authNotice && activeTab !== 'gradebook' && (
           <div className="mb-6 p-3.5 rounded-2xl bg-[#FEF2F2] border border-[#FCA5A5] text-[#991B1B] text-sm flex items-center justify-between gap-3">
             <span>{authNotice}</span>
@@ -646,9 +646,9 @@ export default function App() {
         </motion.div>
       </main>
 
-      {/* Clean Footer with safe bottom spacing above mobile dock */}
-      <footer className="relative z-10 border-t border-[#DCE8F5] dark:border-slate-800 bg-[#FFFDF5]/85 dark:bg-slate-900/85 pt-4 pb-24 md:pb-4 px-4 sm:px-6">
-        <div className="max-w-6xl mx-auto flex flex-col sm:flex-row items-center justify-between gap-2 text-xs text-[#475569] dark:text-slate-400">
+      {/* Clean Footer with safe bottom spacing above mobile/tablet dock */}
+      <footer className="relative z-10 border-t border-[#DCE8F5] dark:border-slate-800 bg-[#FFFDF5]/85 dark:bg-slate-900/85 pt-4 pb-24 lg:pb-4 px-4 sm:px-6">
+        <div className="max-w-6xl mx-auto flex flex-col sm:flex-row items-center justify-between gap-2 text-center sm:text-left text-xs text-[#475569] dark:text-slate-400">
           <span>
             Онлайн-школа {settings.schoolName} · {settings.className}
           </span>
@@ -658,58 +658,64 @@ export default function App() {
         </div>
       </footer>
 
-      {/* Fixed Bottom Dock Panel on Mobile Phones (< md) in Poster Style */}
+      {/* Fixed Bottom Dock Panel on Mobile & Tablet (< lg) in Poster Style */}
       <nav
         aria-label="Нижняя док-панель"
-        className="md:hidden no-print fixed bottom-2.5 inset-x-2.5 z-40 flex justify-center pointer-events-none pb-[env(safe-area-inset-bottom)]"
+        className="lg:hidden no-print fixed bottom-2.5 inset-x-2 sm:inset-x-4 z-40 flex justify-center pointer-events-none pb-[env(safe-area-inset-bottom)]"
       >
         <div
-          className="pointer-events-auto w-full max-w-md p-1 rounded-[1.4rem] border-[2.5px] border-[#1D4ED8] dark:border-slate-600 shadow-[0_10px_28px_rgba(14,41,84,0.22)]"
+          className="pointer-events-auto w-full max-w-lg p-1 rounded-[1.4rem] border-[2.5px] border-[#1D4ED8] dark:border-slate-600 shadow-[0_10px_28px_rgba(14,41,84,0.22)]"
           style={{ backgroundColor: activeTheme.frameOuterHex }}
         >
-          <div className="grid grid-cols-5 gap-1 p-1 rounded-[1.1rem] bg-[#FFFDF5]/95 dark:bg-slate-900/95 border-2 border-[#0E2954]/85 dark:border-slate-700 backdrop-blur-md">
+          <div className="grid grid-cols-5 gap-0.5 sm:gap-1 p-1 rounded-[1.1rem] bg-[#FFFDF5]/95 dark:bg-slate-900/95 border-2 border-[#0E2954]/85 dark:border-slate-700 backdrop-blur-md">
             {(
               [
                 {
                   id: 'schedule' as const,
                   label: 'Расписание',
+                  shortLabel: 'Уроки',
                   Icon: CalendarDays,
                 },
                 {
                   id: 'homework' as const,
                   label: 'ДЗ',
+                  shortLabel: 'ДЗ',
                   Icon: NotebookPen,
                   badge: activeHomeworkCount,
                 },
                 {
                   id: 'gradebook' as const,
                   label: 'Журнал',
+                  shortLabel: 'Журнал',
                   Icon: BookOpen,
                 },
                 {
                   id: 'leaderboard' as const,
                   label: 'Топ',
+                  shortLabel: 'Топ',
                   Icon: Trophy,
                 },
                 {
                   id: 'settings' as const,
                   label: 'Настройки',
+                  shortLabel: 'Опции',
                   Icon: SlidersHorizontal,
                 },
               ] as Array<{
                 id: AppTab;
                 label: string;
+                shortLabel: string;
                 Icon: typeof CalendarDays;
                 badge?: number;
               }>
-            ).map(({ id, label, Icon, badge }) => {
+            ).map(({ id, label, shortLabel, Icon, badge }) => {
               const isActive = activeTab === id;
               return (
                 <button
                   key={id}
                   type="button"
                   onClick={() => handleSelectTab(id)}
-                  className={`relative flex flex-col items-center justify-center gap-0.5 py-2 px-1 rounded-xl transition-colors cursor-pointer ${
+                  className={`relative min-w-0 flex flex-col items-center justify-center gap-0.5 py-1.5 sm:py-2 px-0.5 sm:px-1 rounded-xl transition-colors cursor-pointer ${
                     isActive
                       ? 'text-[#0E2954]'
                       : 'text-[#475569] dark:text-slate-300 hover:bg-[#E5F6FE] dark:hover:bg-slate-800'
@@ -730,8 +736,9 @@ export default function App() {
                       </span>
                     )}
                   </span>
-                  <span className="relative z-10 text-[10px] font-extrabold leading-tight truncate">
-                    {label}
+                  <span className="relative z-10 w-full text-center text-[9.5px] sm:text-[10.5px] font-extrabold leading-tight truncate">
+                    <span className="min-[390px]:hidden">{shortLabel}</span>
+                    <span className="hidden min-[390px]:inline">{label}</span>
                   </span>
                 </button>
               );

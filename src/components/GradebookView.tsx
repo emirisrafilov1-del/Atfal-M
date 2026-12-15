@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { User } from 'firebase/auth';
 import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
 import {
@@ -89,6 +90,7 @@ import {
   SubjectSummaryRecord,
 } from '../utils/studentAnalytics';
 import { AnimationIntensity, BorderStyle } from '../data/schoolData';
+import { AppHelpModal } from './AppHelpModal';
 import { GradebookDiaryView } from './GradebookDiaryView';
 import { GoogleSignInButton } from './GoogleSignInButton';
 import { NotebookAchievements } from './NotebookAchievements';
@@ -161,6 +163,7 @@ export const GradebookView: React.FC<GradebookViewProps> = ({
     initialSheetConfig.gid
   );
   const [showToolsShelf, setShowToolsShelf] = useState(false);
+  const [showHelpModal, setShowHelpModal] = useState(false);
   const [isLoadingRating, setIsLoadingRating] = useState(false);
   const [showReportModal, setShowReportModal] = useState(false);
 
@@ -1634,6 +1637,15 @@ export const GradebookView: React.FC<GradebookViewProps> = ({
               )}
             </motion.button>
 
+            <button
+              type="button"
+              onClick={() => setShowHelpModal(true)}
+              className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-bold text-[#1D4ED8] dark:text-sky-300 bg-[#E5F6FE] dark:bg-sky-950/60 border border-[#1D4ED8]/35 dark:border-sky-700 rounded-xl hover:bg-[#D5EFFC] whitespace-nowrap shrink-0 cursor-pointer"
+            >
+              <HelpCircle className="w-3.5 h-3.5" />
+              Подсказки
+            </button>
+
             {isTeacherMode && (
               <>
                 <button
@@ -1732,6 +1744,15 @@ export const GradebookView: React.FC<GradebookViewProps> = ({
             );
           })}
         </div>
+
+        {/* Clear 1-line Contextual Mode Hint */}
+        <p className="text-[11px] sm:text-xs text-[#475569] dark:text-slate-400 px-1">
+          {gradebookMode === 'subjects'
+            ? 'Подсказка: выберите предмет и четверть ниже. Нажмите на имя ученика, чтобы открыть подробную карточку и симулятор «Что если получу...».'
+            : gradebookMode === 'diary'
+            ? 'Подсказка: здесь собраны все 7 предметов класса 5М на одном экране — удобно проверять средний балл и сохранять карточку-отчёт на iPad.'
+            : 'Подсказка: здесь видны четвертные оценки по всем предметам сразу. Четверти с замочком 🔒 откроются позже.'}
+        </p>
 
         {/* Collapsible Tools Shelf ("Инструменты" -> Действия с таблицей) */}
         <AnimatePresence>
@@ -2767,7 +2788,7 @@ export const GradebookView: React.FC<GradebookViewProps> = ({
           {/* Search, Column Filter, Sort, GPA Filter & View Mode (Table / Cards) Toolbar */}
           <div className="flex flex-col xl:flex-row xl:items-center xl:justify-between gap-3">
             <div className="flex flex-wrap items-center gap-2 flex-1">
-              <div className="relative flex-1 min-w-[200px] max-w-xs">
+              <div className="relative flex-1 min-w-0 sm:min-w-[200px] w-full sm:w-auto sm:max-w-xs">
                 <Search className="w-4 h-4 text-[#64748B] absolute left-3.5 top-1/2 -translate-y-1/2" />
                 <input
                   type="text"
@@ -3192,7 +3213,7 @@ export const GradebookView: React.FC<GradebookViewProps> = ({
                         <th className="py-2.5 px-2.5 text-center font-mono-tabular font-extrabold text-[#0E2954] dark:text-amber-200 border-r border-[#93C5FD] dark:border-slate-700 w-10 bg-[#FFF4C2] dark:bg-slate-800">
                           №
                         </th>
-                        <th className="py-2.5 px-3 text-left font-display font-black text-[#0E2954] dark:text-amber-200 border-r-2 border-r-[#1D4ED8] dark:border-r-slate-600 sticky left-0 z-40 bg-[#FFF4C2] dark:bg-slate-800 min-w-[200px]">
+                        <th className="py-2.5 px-2 sm:px-3 text-left font-display font-black text-[#0E2954] dark:text-amber-200 border-r-2 border-r-[#1D4ED8] dark:border-r-slate-600 sticky left-0 z-40 bg-[#FFF4C2] dark:bg-slate-800 min-w-[130px] sm:min-w-[200px] max-w-[160px] sm:max-w-none">
                           ФИО учащегося
                         </th>
                         {activeFinalSubjects.map((subj) => (
@@ -3243,7 +3264,7 @@ export const GradebookView: React.FC<GradebookViewProps> = ({
                                 {displayIdx + 1}
                               </td>
                               <td
-                                className={`p-1.5 border-r-2 border-r-[#112A56] dark:border-r-slate-600 sticky left-0 z-10 font-semibold text-[#112A56] dark:text-white px-2.5 ${rowBg}`}
+                                className={`p-1.5 border-r-2 border-r-[#112A56] dark:border-r-slate-600 sticky left-0 z-10 font-semibold text-[#112A56] dark:text-white px-2 sm:px-2.5 max-w-[160px] sm:max-w-none ${rowBg}`}
                               >
                                 <div className="flex items-center justify-between gap-1.5">
                                   <button
@@ -3365,8 +3386,8 @@ export const GradebookView: React.FC<GradebookViewProps> = ({
                               key={colIdx}
                               className={`py-2.5 px-2.5 text-left font-display font-extrabold text-[#0E2954] dark:text-amber-200 border-r border-[#93C5FD] dark:border-slate-700 whitespace-nowrap bg-[#FFF4C2] dark:bg-slate-800 ${
                                 isNameCol
-                                  ? 'sticky left-0 z-40 min-w-[200px] border-r-2 border-r-[#1D4ED8] dark:border-r-slate-600'
-                                  : 'text-center min-w-[58px]'
+                                  ? 'sticky left-0 z-40 min-w-[130px] sm:min-w-[200px] max-w-[160px] sm:max-w-none border-r-2 border-r-[#1D4ED8] dark:border-r-slate-600'
+                                  : 'text-center min-w-[54px] sm:min-w-[58px]'
                               } ${
                                 isPending ? 'bg-[#FDE68A] dark:bg-amber-900/60' : ''
                               }`}
@@ -3452,7 +3473,7 @@ export const GradebookView: React.FC<GradebookViewProps> = ({
                                   return (
                                     <td
                                       key={colIdx}
-                                      className={`p-1.5 border-r-2 border-r-[#112A56] dark:border-r-slate-600 sticky left-0 z-10 font-semibold text-[#112A56] dark:text-white px-2.5 ${rowBg} ${
+                                      className={`p-1.5 border-r-2 border-r-[#112A56] dark:border-r-slate-600 sticky left-0 z-10 font-semibold text-[#112A56] dark:text-white px-2 sm:px-2.5 max-w-[160px] sm:max-w-none ${rowBg} ${
                                         isPending
                                           ? 'bg-[#FEF3C7] dark:bg-amber-950/50'
                                           : ''
@@ -3610,24 +3631,26 @@ export const GradebookView: React.FC<GradebookViewProps> = ({
       )}
 
       {/* Upgraded Student Report Card Modal (with Entry Filter, Simulator, Prev/Next classmate) */}
-      <AnimatePresence>
-        {selectedStudentData && (
-          <motion.div
-            initial={shouldAnimate ? { opacity: 0 } : false}
-            animate={{ opacity: 1 }}
-            exit={shouldAnimate ? { opacity: 0 } : undefined}
-            transition={{ duration: 0.16 }}
-            className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-[#112A56]/35 backdrop-blur-xs"
-          >
-            <motion.div
-              initial={
-                shouldAnimate ? { opacity: 0, scale: 0.94, y: 12 } : false
-              }
-              animate={{ opacity: 1, scale: 1, y: 0 }}
-              exit={shouldAnimate ? { opacity: 0, scale: 0.96, y: 8 } : undefined}
-              transition={{ type: 'spring', stiffness: 360, damping: 28 }}
-              className="w-full max-w-lg bg-white dark:bg-slate-900 border-[3px] border-[#112A56] dark:border-slate-700 rounded-3xl p-6 shadow-xl"
-            >
+      {(() => {
+        const studentModal = (
+          <AnimatePresence>
+            {selectedStudentData && (
+              <motion.div
+                initial={shouldAnimate ? { opacity: 0 } : false}
+                animate={{ opacity: 1 }}
+                exit={shouldAnimate ? { opacity: 0 } : undefined}
+                transition={{ duration: 0.16 }}
+                className="fixed inset-0 z-[100] flex items-center justify-center p-2.5 sm:p-4 bg-[#112A56]/35 backdrop-blur-xs"
+              >
+                <motion.div
+                  initial={
+                    shouldAnimate ? { opacity: 0, scale: 0.94, y: 12 } : false
+                  }
+                  animate={{ opacity: 1, scale: 1, y: 0 }}
+                  exit={shouldAnimate ? { opacity: 0, scale: 0.96, y: 8 } : undefined}
+                  transition={{ type: 'spring', stiffness: 360, damping: 28 }}
+                  className="w-full max-w-lg max-h-[calc(100dvh-1.5rem)] overflow-y-auto bg-white dark:bg-slate-900 border-[3px] border-[#112A56] dark:border-slate-700 rounded-3xl p-4 sm:p-6 shadow-xl"
+                >
               <div className="flex items-start justify-between gap-3">
                 <div className="min-w-0">
                   <p className="text-xs font-semibold text-[#0891D1]">
@@ -3845,30 +3868,37 @@ export const GradebookView: React.FC<GradebookViewProps> = ({
                   Закрыть
                 </button>
               </div>
-            </motion.div>
-          </motion.div>
-        )}
-      </AnimatePresence>
+                </motion.div>
+              </motion.div>
+            )}
+          </AnimatePresence>
+        );
+        return typeof document !== 'undefined'
+          ? createPortal(studentModal, document.body)
+          : studentModal;
+      })()}
 
       {/* Quick Grade Picker Modal (Edit Mode only) */}
-      <AnimatePresence>
-        {isTeacherMode && editingCell && (
-          <motion.div
-            initial={shouldAnimate ? { opacity: 0 } : false}
-            animate={{ opacity: 1 }}
-            exit={shouldAnimate ? { opacity: 0 } : undefined}
-            transition={{ duration: 0.16 }}
-            className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-[#112A56]/35 backdrop-blur-xs"
-          >
-            <motion.div
-              initial={
-                shouldAnimate ? { opacity: 0, scale: 0.94, y: 12 } : false
-              }
-              animate={{ opacity: 1, scale: 1, y: 0 }}
-              exit={shouldAnimate ? { opacity: 0, scale: 0.96, y: 8 } : undefined}
-              transition={{ type: 'spring', stiffness: 360, damping: 28 }}
-              className="w-full max-w-md bg-white dark:bg-slate-900 border-[3px] border-[#112A56] dark:border-slate-700 rounded-3xl p-6 shadow-xl"
-            >
+      {(() => {
+        const gradePickerModal = (
+          <AnimatePresence>
+            {isTeacherMode && editingCell && (
+              <motion.div
+                initial={shouldAnimate ? { opacity: 0 } : false}
+                animate={{ opacity: 1 }}
+                exit={shouldAnimate ? { opacity: 0 } : undefined}
+                transition={{ duration: 0.16 }}
+                className="fixed inset-0 z-[100] flex items-center justify-center p-2.5 sm:p-4 bg-[#112A56]/45 backdrop-blur-xs"
+              >
+                <motion.div
+                  initial={
+                    shouldAnimate ? { opacity: 0, scale: 0.94, y: 12 } : false
+                  }
+                  animate={{ opacity: 1, scale: 1, y: 0 }}
+                  exit={shouldAnimate ? { opacity: 0, scale: 0.96, y: 8 } : undefined}
+                  transition={{ type: 'spring', stiffness: 360, damping: 28 }}
+                  className="w-full max-w-md max-h-[calc(100dvh-1.5rem)] overflow-y-auto bg-white dark:bg-slate-900 border-[3px] border-[#112A56] dark:border-slate-700 rounded-3xl p-4 sm:p-6 shadow-xl"
+                >
               <div className="flex items-start justify-between gap-4">
                 <div>
                   <p className="text-xs font-semibold text-[#475569] dark:text-slate-400">
@@ -3981,15 +4011,21 @@ export const GradebookView: React.FC<GradebookViewProps> = ({
                   Применить
                 </button>
               </div>
-            </motion.div>
-          </motion.div>
-        )}
-      </AnimatePresence>
+                </motion.div>
+              </motion.div>
+            )}
+          </AnimatePresence>
+        );
+        return typeof document !== 'undefined'
+          ? createPortal(gradePickerModal, document.body)
+          : gradePickerModal;
+      })()}
 
       {/* Explicit Confirmation Dialog before writing to Google Sheets */}
-      {showSaveConfirmModal && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-[#112A56]/40 backdrop-blur-xs">
-          <div className="w-full max-w-lg bg-white dark:bg-slate-900 border-[3px] border-[#112A56] dark:border-slate-700 rounded-3xl p-6 shadow-xl">
+      {showSaveConfirmModal &&
+        createPortal(
+          <div className="fixed inset-0 z-[100] flex items-center justify-center p-2.5 sm:p-4 bg-[#112A56]/45 backdrop-blur-xs">
+            <div className="w-full max-w-lg max-h-[calc(100dvh-1.5rem)] overflow-y-auto bg-white dark:bg-slate-900 border-[3px] border-[#112A56] dark:border-slate-700 rounded-3xl p-4 sm:p-6 shadow-xl">
             <h3 className="font-display font-black text-xl text-[#112A56] dark:text-white">
               Подтвердите запись в Google Таблицу
             </h3>
@@ -4052,120 +4088,127 @@ export const GradebookView: React.FC<GradebookViewProps> = ({
                 {isSaving ? 'Сохранение...' : 'Подтвердить и записать'}
               </button>
             </div>
-          </div>
-        </div>
-      )}
+            </div>
+          </div>,
+          document.body
+        )}
 
       {/* Confirm discarding unsaved edits on refresh / tab switch */}
-      {pendingRefreshTab && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-[#112A56]/40 backdrop-blur-xs">
-          <div className="w-full max-w-md bg-white dark:bg-slate-900 border-[3px] border-[#112A56] dark:border-slate-700 rounded-3xl p-6 shadow-xl">
-            <h3 className="font-display font-black text-xl text-[#112A56] dark:text-white">
-              Есть несохранённые оценки
-            </h3>
-            <p className="mt-2 text-sm text-[#334E7B] dark:text-slate-300">
-              У вас есть {pendingChanges.length} несохранённых изменений. Если
-              обновить или переключить лист сейчас, они будут потеряны.
-            </p>
-            <div className="mt-6 flex items-center justify-end gap-3">
-              <button
-                type="button"
-                onClick={() => setPendingRefreshTab(null)}
-                className="px-4 py-2 text-sm font-semibold text-[#334E7B] dark:text-slate-300 rounded-xl hover:bg-[#F1F5F9] dark:hover:bg-slate-800 cursor-pointer"
-              >
-                Отмена
-              </button>
-              <button
-                type="button"
-                onClick={handleConfirmDiscardAndRefresh}
-                className="px-4 py-2 text-sm font-bold bg-[#EF4444] text-white rounded-xl hover:bg-[#DC2626] cursor-pointer"
-              >
-                Сбросить и обновить
-              </button>
+      {pendingRefreshTab &&
+        createPortal(
+          <div className="fixed inset-0 z-[100] flex items-center justify-center p-2.5 sm:p-4 bg-[#112A56]/45 backdrop-blur-xs">
+            <div className="w-full max-w-md max-h-[calc(100dvh-1.5rem)] overflow-y-auto bg-white dark:bg-slate-900 border-[3px] border-[#112A56] dark:border-slate-700 rounded-3xl p-4 sm:p-6 shadow-xl">
+              <h3 className="font-display font-black text-xl text-[#112A56] dark:text-white">
+                Есть несохранённые оценки
+              </h3>
+              <p className="mt-2 text-sm text-[#334E7B] dark:text-slate-300">
+                У вас есть {pendingChanges.length} несохранённых изменений. Если
+                обновить или переключить лист сейчас, они будут потеряны.
+              </p>
+              <div className="mt-6 flex items-center justify-end gap-3">
+                <button
+                  type="button"
+                  onClick={() => setPendingRefreshTab(null)}
+                  className="px-4 py-2 text-sm font-semibold text-[#334E7B] dark:text-slate-300 rounded-xl hover:bg-[#F1F5F9] dark:hover:bg-slate-800 cursor-pointer"
+                >
+                  Отмена
+                </button>
+                <button
+                  type="button"
+                  onClick={handleConfirmDiscardAndRefresh}
+                  className="px-4 py-2 text-sm font-bold bg-[#EF4444] text-white rounded-xl hover:bg-[#DC2626] cursor-pointer"
+                >
+                  Сбросить и обновить
+                </button>
+              </div>
             </div>
-          </div>
-        </div>
-      )}
+          </div>,
+          document.body
+        )}
 
       {/* Add Column (Date) Modal */}
-      {showAddColumnModal && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-[#112A56]/35 backdrop-blur-xs">
-          <div className="w-full max-w-md bg-white dark:bg-slate-900 border-[3px] border-[#112A56] dark:border-slate-700 rounded-3xl p-6 shadow-xl">
-            <h3 className="font-display font-black text-xl text-[#112A56] dark:text-white">
-              Новый столбец в журнале
-            </h3>
-            <p className="mt-1 text-xs text-[#475569] dark:text-slate-400">
-              Например, дата урока или тема работы. После добавления нажмите
-              «Сохранить в таблицу».
-            </p>
-            <input
-              type="text"
-              value={newColumnTitle}
-              onChange={(e) => setNewColumnTitle(e.target.value)}
-              placeholder="Например: 14.12"
-              className="mt-4 w-full px-3.5 py-2.5 text-sm font-medium text-[#112A56] dark:text-white bg-[#FFFDF8] dark:bg-slate-800 border-2 border-[#CBD8E6] dark:border-slate-700 rounded-xl focus:outline-none focus:border-[#112A56]"
-              autoFocus
-            />
-            <div className="mt-6 flex items-center justify-end gap-3">
-              <button
-                type="button"
-                onClick={() => setShowAddColumnModal(false)}
-                className="px-4 py-2 text-sm font-semibold text-[#334E7B] dark:text-slate-300 rounded-xl hover:bg-[#F1F5F9] dark:hover:bg-slate-800 cursor-pointer"
-              >
-                Отмена
-              </button>
-              <button
-                type="button"
-                onClick={handleAddColumn}
-                className="px-4 py-2 text-sm font-semibold bg-[#112A56] dark:bg-[#FFD43B] text-white dark:text-[#112A56] rounded-xl cursor-pointer"
-              >
-                Добавить столбец
-              </button>
+      {showAddColumnModal &&
+        createPortal(
+          <div className="fixed inset-0 z-[100] flex items-center justify-center p-2.5 sm:p-4 bg-[#112A56]/45 backdrop-blur-xs">
+            <div className="w-full max-w-md max-h-[calc(100dvh-1.5rem)] overflow-y-auto bg-white dark:bg-slate-900 border-[3px] border-[#112A56] dark:border-slate-700 rounded-3xl p-4 sm:p-6 shadow-xl">
+              <h3 className="font-display font-black text-xl text-[#112A56] dark:text-white">
+                Новый столбец в журнале
+              </h3>
+              <p className="mt-1 text-xs text-[#475569] dark:text-slate-400">
+                Например, дата урока или тема работы. После добавления нажмите
+                «Сохранить в таблицу».
+              </p>
+              <input
+                type="text"
+                value={newColumnTitle}
+                onChange={(e) => setNewColumnTitle(e.target.value)}
+                placeholder="Например: 14.12"
+                className="mt-4 w-full px-3.5 py-2.5 text-sm font-medium text-[#112A56] dark:text-white bg-[#FFFDF8] dark:bg-slate-800 border-2 border-[#CBD8E6] dark:border-slate-700 rounded-xl focus:outline-none focus:border-[#112A56]"
+                autoFocus
+              />
+              <div className="mt-6 flex items-center justify-end gap-3">
+                <button
+                  type="button"
+                  onClick={() => setShowAddColumnModal(false)}
+                  className="px-4 py-2 text-sm font-semibold text-[#334E7B] dark:text-slate-300 rounded-xl hover:bg-[#F1F5F9] dark:hover:bg-slate-800 cursor-pointer"
+                >
+                  Отмена
+                </button>
+                <button
+                  type="button"
+                  onClick={handleAddColumn}
+                  className="px-4 py-2 text-sm font-semibold bg-[#112A56] dark:bg-[#FFD43B] text-white dark:text-[#112A56] rounded-xl cursor-pointer"
+                >
+                  Добавить столбец
+                </button>
+              </div>
             </div>
-          </div>
-        </div>
-      )}
+          </div>,
+          document.body
+        )}
 
       {/* Add Student Row Confirmation Modal */}
-      {showAddStudentModal && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-[#112A56]/35 backdrop-blur-xs">
-          <div className="w-full max-w-md bg-white dark:bg-slate-900 border-[3px] border-[#112A56] dark:border-slate-700 rounded-3xl p-6 shadow-xl">
-            <h3 className="font-display font-black text-xl text-[#112A56] dark:text-white">
-              Добавить ученика в таблицу
-            </h3>
-            <p className="mt-1 text-xs text-[#475569] dark:text-slate-400">
-              Новая строка будет сразу добавлена в лист «{activeSheetTitle}»
-              вашей Google Таблицы.
-            </p>
-            <input
-              type="text"
-              value={newStudentName}
-              onChange={(e) => setNewStudentName(e.target.value)}
-              placeholder="Имя и фамилия ученика"
-              className="mt-4 w-full px-3.5 py-2.5 text-sm font-medium text-[#112A56] dark:text-white bg-[#FFFDF8] dark:bg-slate-800 border-2 border-[#CBD8E6] dark:border-slate-700 rounded-xl focus:outline-none focus:border-[#112A56]"
-              autoFocus
-            />
-            <div className="mt-6 flex items-center justify-end gap-3">
-              <button
-                type="button"
-                onClick={() => setShowAddStudentModal(false)}
-                disabled={isSaving}
-                className="px-4 py-2 text-sm font-semibold text-[#334E7B] dark:text-slate-300 rounded-xl hover:bg-[#F1F5F9] dark:hover:bg-slate-800 cursor-pointer"
-              >
-                Отмена
-              </button>
-              <button
-                type="button"
-                onClick={handleConfirmAddStudent}
-                disabled={isSaving || !newStudentName.trim()}
-                className="px-4 py-2 text-sm font-bold bg-[#2BB656] text-white rounded-xl hover:bg-[#239C48] disabled:opacity-50 cursor-pointer"
-              >
-                {isSaving ? 'Добавление...' : 'Подтвердить и добавить'}
-              </button>
+      {showAddStudentModal &&
+        createPortal(
+          <div className="fixed inset-0 z-[100] flex items-center justify-center p-2.5 sm:p-4 bg-[#112A56]/45 backdrop-blur-xs">
+            <div className="w-full max-w-md max-h-[calc(100dvh-1.5rem)] overflow-y-auto bg-white dark:bg-slate-900 border-[3px] border-[#112A56] dark:border-slate-700 rounded-3xl p-4 sm:p-6 shadow-xl">
+              <h3 className="font-display font-black text-xl text-[#112A56] dark:text-white">
+                Добавить ученика в таблицу
+              </h3>
+              <p className="mt-1 text-xs text-[#475569] dark:text-slate-400">
+                Новая строка будет сразу добавлена в лист «{activeSheetTitle}»
+                вашей Google Таблицы.
+              </p>
+              <input
+                type="text"
+                value={newStudentName}
+                onChange={(e) => setNewStudentName(e.target.value)}
+                placeholder="Имя и фамилия ученика"
+                className="mt-4 w-full px-3.5 py-2.5 text-sm font-medium text-[#112A56] dark:text-white bg-[#FFFDF8] dark:bg-slate-800 border-2 border-[#CBD8E6] dark:border-slate-700 rounded-xl focus:outline-none focus:border-[#112A56]"
+                autoFocus
+              />
+              <div className="mt-6 flex items-center justify-end gap-3">
+                <button
+                  type="button"
+                  onClick={() => setShowAddStudentModal(false)}
+                  disabled={isSaving}
+                  className="px-4 py-2 text-sm font-semibold text-[#334E7B] dark:text-slate-300 rounded-xl hover:bg-[#F1F5F9] dark:hover:bg-slate-800 cursor-pointer"
+                >
+                  Отмена
+                </button>
+                <button
+                  type="button"
+                  onClick={handleConfirmAddStudent}
+                  disabled={isSaving || !newStudentName.trim()}
+                  className="px-4 py-2 text-sm font-bold bg-[#2BB656] text-white rounded-xl hover:bg-[#239C48] disabled:opacity-50 cursor-pointer"
+                >
+                  {isSaving ? 'Добавление...' : 'Подтвердить и добавить'}
+                </button>
+              </div>
             </div>
-          </div>
-        </div>
-      )}
+          </div>,
+          document.body
+        )}
 
       <ReportCardModal
         isOpen={showReportModal}
@@ -4180,6 +4223,12 @@ export const GradebookView: React.FC<GradebookViewProps> = ({
         records={myMultiSubjectRecords}
         frameColorHex={frameColorHex}
         enableAnimations={enableAnimations}
+      />
+
+      <AppHelpModal
+        isOpen={showHelpModal}
+        onClose={() => setShowHelpModal(false)}
+        initialSection="gradebook"
       />
     </div>
   );

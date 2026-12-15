@@ -4,6 +4,8 @@ import {
   Award,
   Crown,
   EyeOff,
+  HelpCircle,
+  Info,
   Medal,
   RefreshCw,
   Search,
@@ -12,7 +14,11 @@ import {
   X,
 } from 'lucide-react';
 import { SheetTabInfo } from '../services/googleSheets';
-import { AnimationIntensity, BorderStyle } from '../data/schoolData';
+import {
+  AnimationIntensity,
+  BorderStyle,
+  getSubjectStyle,
+} from '../data/schoolData';
 import {
   ClassLeaderboardRow,
   computeClassLeaderboard,
@@ -68,10 +74,39 @@ export const ClassLeaderboardView: React.FC<ClassLeaderboardViewProps> = ({
 
   const [sortKey, setSortKey] = useState<LeaderboardSortKey>('combined');
   const [searchQuery, setSearchQuery] = useState('');
+  const [selectedSubjectNames, setSelectedSubjectNames] = useState<string[]>([]);
+  const [isMultiSubjectMode, setIsMultiSubjectMode] = useState(false);
+  const [showHowItWorks, setShowHowItWorks] = useState(false);
+
+  const activeSubjectSheets = useMemo(() => {
+    if (selectedSubjectNames.length === 0) return subjectSheets;
+    const picked = new Set(selectedSubjectNames);
+    const filtered = subjectSheets.filter((s) => picked.has(s.title));
+    return filtered.length > 0 ? filtered : subjectSheets;
+  }, [subjectSheets, selectedSubjectNames]);
+
+  const isFilteredBySubject =
+    selectedSubjectNames.length > 0 &&
+    activeSubjectSheets.length < subjectSheets.length;
+
+  const toggleSubjectFilter = (subjectTitle: string) => {
+    if (!isMultiSubjectMode) {
+      setSelectedSubjectNames((prev) =>
+        prev.length === 1 && prev[0] === subjectTitle ? [] : [subjectTitle]
+      );
+      return;
+    }
+    setSelectedSubjectNames((prev) => {
+      if (prev.includes(subjectTitle)) {
+        return prev.filter((item) => item !== subjectTitle);
+      }
+      return [...prev, subjectTitle];
+    });
+  };
 
   const rankedRows = useMemo<ClassLeaderboardRow[]>(() => {
-    if (subjectSheets.length === 0) return [];
-    const base = computeClassLeaderboard(subjectSheets, sheetCacheMap);
+    if (activeSubjectSheets.length === 0) return [];
+    const base = computeClassLeaderboard(activeSubjectSheets, sheetCacheMap);
     return [...base].sort((a, b) => {
       if (sortKey === 'avg') {
         const diff = (b.avgGrade ?? 0) - (a.avgGrade ?? 0);
@@ -93,7 +128,7 @@ export const ClassLeaderboardView: React.FC<ClassLeaderboardViewProps> = ({
       }
       return (b.avgGrade ?? 0) - (a.avgGrade ?? 0);
     });
-  }, [subjectSheets, sheetCacheMap, sortKey]);
+  }, [activeSubjectSheets, sheetCacheMap, sortKey]);
 
   const myRankInfo = useMemo(() => {
     if (!myStudentName) return null;
@@ -136,11 +171,19 @@ export const ClassLeaderboardView: React.FC<ClassLeaderboardViewProps> = ({
             <Trophy className="w-5 h-5 text-[#B45309] dark:text-amber-300" />
           </div>
           <div className="min-w-0">
-            <h2 className="font-display font-black text-xl sm:text-2xl text-[#0E2954] dark:text-white leading-tight">
-              Таблица лидеров — Топ класса 5М
+            <h2 className="font-display font-black text-lg sm:text-2xl text-[#0E2954] dark:text-white leading-tight break-words">
+              {isFilteredBySubject
+                ? activeSubjectSheets.length === 1
+                  ? `Топ по уроку «${activeSubjectSheets[0].title}»`
+                  : `Топ по урокам (${activeSubjectSheets.length})`
+                : 'Таблица лидеров — Топ класса 5М'}
             </h2>
             <p className="mt-0.5 text-xs text-[#475569] dark:text-slate-400">
-              Общий рейтинг по среднему баллу, пятёркам и дисциплине домашних заданий по 7 предметам
+              {isFilteredBySubject
+                ? `Показан рейтинг только по выбранным предметам: ${activeSubjectSheets
+                    .map((s) => s.title)
+                    .join(', ')}.`
+                : `Общий рейтинг по среднему баллу, пятёркам и дисциплине домашних заданий по ${subjectSheets.length || 7} предметам.`}
             </p>
           </div>
         </div>
@@ -172,6 +215,19 @@ export const ClassLeaderboardView: React.FC<ClassLeaderboardViewProps> = ({
 
           <button
             type="button"
+            onClick={() => setShowHowItWorks((v) => !v)}
+            className={`inline-flex items-center gap-1.5 px-3 py-2 text-xs font-bold rounded-xl border transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
+              showHowItWorks
+                ? 'bg-[#FFE135] border-[#0E2954] text-[#0E2954]'
+                : 'bg-[#E5F6FE] dark:bg-sky-950/60 border-[#1D4ED8]/40 dark:border-sky-700 text-[#1D4ED8] dark:text-sky-300 hover:bg-[#D5EFFC]'
+            }`}
+          >
+            <HelpCircle className="w-3.5 h-3.5" />
+            Как работает Топ?
+          </button>
+
+          <button
+            type="button"
             onClick={onRefresh}
             disabled={isLoading}
             className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold rounded-xl bg-[#F8FBFE] dark:bg-slate-800 border border-[#CBD8E6] dark:border-slate-700 text-[#0E2954] dark:text-slate-200 hover:bg-[#E5F4FC] disabled:opacity-50 cursor-pointer whitespace-nowrap shrink-0"
@@ -183,6 +239,30 @@ export const ClassLeaderboardView: React.FC<ClassLeaderboardViewProps> = ({
           </button>
         </div>
       </div>
+
+      {/* Expandable Student-Friendly Explanation */}
+      {showHowItWorks && (
+        <div className="p-3.5 sm:p-4 rounded-2xl bg-[#FFFDF5] dark:bg-slate-800/80 border-2 border-[#FFD43B] space-y-2 text-xs text-[#334E7B] dark:text-slate-300 leading-relaxed">
+          <div className="font-display font-black text-sm text-[#0E2954] dark:text-white flex items-center gap-1.5">
+            <Info className="w-4 h-4 text-[#1D4ED8] dark:text-sky-300 shrink-0" />
+            <span>Подсказки по таблице лидеров 5М</span>
+          </div>
+          <ul className="space-y-1 list-disc pl-4">
+            <li>
+              <strong>Балл топа:</strong> учитывает и средний балл по оценкам, и процент выполненных ДЗ (✅ против ❌/Х).
+            </li>
+            <li>
+              <strong>Топ по урокам:</strong> нажмите на любой предмет ниже, чтобы увидеть лидеров именно по нему. Кнопка «Выбрать несколько уроков» позволяет сравнить 2–3 предмета сразу.
+            </li>
+            <li>
+              <strong>Скрыть фамилии:</strong> заменяет фамилии на первую букву (например, «Ахмад К.»), чтобы безопасно показать экран друзьям.
+            </li>
+            <li>
+              <strong>Нажмите на любую строку таблицы:</strong> это отметит ученика как «Вы» во всём приложении.
+            </li>
+          </ul>
+        </div>
+      )}
 
       {/* Loading Progress Bar */}
       {isLoading && (
@@ -208,15 +288,81 @@ export const ClassLeaderboardView: React.FC<ClassLeaderboardViewProps> = ({
         </div>
       )}
 
+      {/* Subject Selector Strip (All or Specific Lesson(s)) */}
+      {subjectSheets.length > 0 && (
+        <div className="p-3 sm:p-3.5 rounded-2xl bg-[#F8FBFE] dark:bg-slate-800/70 border border-[#DCE8F5] dark:border-slate-700 space-y-2.5">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="min-w-0">
+              <span className="text-xs font-extrabold text-[#0E2954] dark:text-slate-200">
+                Топ по определённым урокам:
+              </span>
+              <span className="ml-1.5 text-[11px] text-[#475569] dark:text-slate-400">
+                нажми на предмет, чтобы посмотреть рейтинг по нему
+              </span>
+            </div>
+            <button
+              type="button"
+              onClick={() => setIsMultiSubjectMode((v) => !v)}
+              className={`px-2.5 py-1 rounded-lg text-[11px] font-bold border transition-colors cursor-pointer whitespace-nowrap ${
+                isMultiSubjectMode
+                  ? 'bg-[#E5F4FC] dark:bg-sky-950/70 border-[#0891D1] text-[#0891D1] dark:text-sky-300'
+                  : 'bg-white dark:bg-slate-900 border-[#CBD8E6] dark:border-slate-700 text-[#475569] dark:text-slate-300'
+              }`}
+            >
+              {isMultiSubjectMode
+                ? 'Режим: несколько уроков ✓'
+                : 'Выбрать несколько уроков'}
+            </button>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-1.5">
+            <button
+              type="button"
+              onClick={() => setSelectedSubjectNames([])}
+              className={`px-3 py-1.5 rounded-xl text-xs font-extrabold border transition-colors whitespace-nowrap cursor-pointer ${
+                selectedSubjectNames.length === 0
+                  ? 'bg-[#FFE135] border-[#0E2954] text-[#0E2954] shadow-2xs'
+                  : 'bg-white dark:bg-slate-900 border-[#CBD8E6] dark:border-slate-700 text-[#334E7B] dark:text-slate-300 hover:bg-[#E5F6FE] dark:hover:bg-slate-800'
+              }`}
+            >
+              Все предметы ({subjectSheets.length})
+            </button>
+
+            {subjectSheets.map((sheet) => {
+              const isSelected = selectedSubjectNames.includes(sheet.title);
+              const style = getSubjectStyle(sheet.title);
+              return (
+                <button
+                  key={sheet.sheetId}
+                  type="button"
+                  onClick={() => toggleSubjectFilter(sheet.title)}
+                  className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-bold border transition-colors whitespace-nowrap cursor-pointer ${
+                    isSelected
+                      ? 'bg-[#FFE135] border-[#0E2954] text-[#0E2954] shadow-2xs'
+                      : 'bg-white dark:bg-slate-900 border-[#CBD8E6] dark:border-slate-700 text-[#334E7B] dark:text-slate-300 hover:bg-[#E5F6FE] dark:hover:bg-slate-800'
+                  }`}
+                >
+                  <span
+                    className="w-2.5 h-2.5 rounded-full shrink-0"
+                    style={{ backgroundColor: style.accentHex }}
+                  />
+                  <span>{sheet.title}</span>
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      )}
+
       {/* Sort & Search Bar */}
       <div className="flex flex-col md:flex-row md:items-center md:justify-between gap-3 pt-1">
-        <div className="flex flex-wrap items-center gap-1 p-1 bg-[#F1F5F9] dark:bg-slate-800 rounded-xl">
+        <div className="flex flex-wrap items-center gap-1 p-1 bg-[#F1F5F9] dark:bg-slate-800 rounded-xl max-w-full">
           {SORT_OPTIONS.map((opt) => (
             <button
               key={opt.id}
               type="button"
               onClick={() => setSortKey(opt.id)}
-              className={`px-3 py-1.5 text-xs font-bold rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+              className={`px-2.5 sm:px-3 py-1.5 text-xs font-bold rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
                 sortKey === opt.id
                   ? 'bg-white dark:bg-slate-900 text-[#0E2954] dark:text-white shadow-2xs'
                   : 'text-[#475569] dark:text-slate-400 hover:text-[#0E2954] dark:hover:text-white'
@@ -227,7 +373,7 @@ export const ClassLeaderboardView: React.FC<ClassLeaderboardViewProps> = ({
           ))}
         </div>
 
-        <div className="relative w-full md:w-64">
+        <div className="relative w-full md:w-64 min-w-0">
           <Search className="w-4 h-4 text-[#64748B] absolute left-3 top-1/2 -translate-y-1/2" />
           <input
             type="text"
@@ -396,15 +542,15 @@ export const ClassLeaderboardView: React.FC<ClassLeaderboardViewProps> = ({
         </div>
       ) : (
         <div className="overflow-x-auto rounded-2xl border border-[#DCE8F5] dark:border-slate-700 bg-white dark:bg-slate-900">
-          <table className="w-full text-left border-collapse min-w-[620px]">
+          <table className="w-full text-left border-collapse min-w-[540px] sm:min-w-[620px]">
             <thead>
               <tr className="border-b border-[#DCE8F5] dark:border-slate-800 bg-[#F1F5F9]/80 dark:bg-slate-800/70 text-[11px] font-bold text-[#475569] dark:text-slate-400">
-                <th className="py-3 px-3 w-12 text-center">Место</th>
-                <th className="py-3 px-3">Ученик</th>
-                <th className="py-3 px-3 text-center">Средний балл</th>
-                <th className="py-3 px-3 text-center">Пятёрки / Четвёрки</th>
-                <th className="py-3 px-3">Выполнение ДЗ</th>
-                <th className="py-3 px-3 text-right">Балл топа</th>
+                <th className="py-2.5 sm:py-3 px-2 sm:px-3 w-12 text-center">Место</th>
+                <th className="py-2.5 sm:py-3 px-2 sm:px-3">Ученик</th>
+                <th className="py-2.5 sm:py-3 px-2 sm:px-3 text-center">Средний балл</th>
+                <th className="py-2.5 sm:py-3 px-2 sm:px-3 text-center">Пятёрки / Четвёрки</th>
+                <th className="py-2.5 sm:py-3 px-2 sm:px-3">Выполнение ДЗ</th>
+                <th className="py-2.5 sm:py-3 px-2 sm:px-3 text-right">Балл топа</th>
               </tr>
             </thead>
             <tbody>
@@ -500,6 +646,14 @@ export const ClassLeaderboardView: React.FC<ClassLeaderboardViewProps> = ({
           </table>
         </div>
       )}
+
+      {rankedRows.length > 0 && (
+        <div className="text-[11px] sm:text-xs text-[#475569] dark:text-slate-400 flex flex-wrap items-center gap-x-3 gap-y-1 px-1">
+          <span>Нажмите на любую строку таблицы, чтобы выбрать себя в классе 5М.</span>
+          <span aria-hidden="true">·</span>
+          <span>Обозначения в ДЗ: число — сдано (✅), «Х» — не сдано (❌).</span>
+        </div>
+      )}
     </div>
   );
 
@@ -516,7 +670,7 @@ export const ClassLeaderboardView: React.FC<ClassLeaderboardViewProps> = ({
       <PosterFrame
         frameColorHex={frameColorHex}
         borderStyle={borderStyle}
-        innerClassName="p-5 sm:p-6"
+        innerClassName="p-4 sm:p-6"
       >
         {content}
       </PosterFrame>

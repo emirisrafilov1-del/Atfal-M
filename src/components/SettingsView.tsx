@@ -78,7 +78,7 @@ const HELP_STEPS: Record<
     description: string;
     tips: string[];
     actionLabel: string;
-    targetTab?: 'schedule' | 'homework' | 'gradebook';
+    targetTab?: 'schedule' | 'homework' | 'gradebook' | 'leaderboard';
     targetShelf?: SettingsShelf;
   }>
 > = {
@@ -126,8 +126,22 @@ const HELP_STEPS: Record<
       targetTab: 'gradebook',
     },
     {
+      id: 'step-leaderboard',
+      shortTitle: '4. Топ класса 5М',
+      title: 'Таблица лидеров и топ по определённым урокам',
+      description:
+        'Во вкладке «Топ класса» виден рейтинг учеников 5М по оценкам и выполнению домашних заданий — как по всем предметам сразу, так и по одному выбранному уроку.',
+      tips: [
+        'Нажмите на предмет (например, «Математика») или включите выбор нескольких уроков для отдельного топа.',
+        'Переключатель «Скрыть фамилии» прячет чужие фамилии до одной буквы.',
+        'Нажав на любую строку, можно выбрать себя и увидеть сколько позиций осталось до Топ-3.',
+      ],
+      actionLabel: 'Открыть Топ класса',
+      targetTab: 'leaderboard',
+    },
+    {
       id: 'step-links',
-      shortTitle: '4. Ссылки и цвета',
+      shortTitle: '5. Ссылки и цвета',
       title: 'Свои ссылки на Zoom/Meet и оформление',
       description:
         'Если у класса 5М изменилась ссылка на видеоурок или вы хотите добавить ссылки на учебники — укажите их во вкладке «Ссылки на уроки».',

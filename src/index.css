@@ -8,7 +8,15 @@
     --font-mono: 'JetBrains Mono', ui-monospace, monospace;
   }
 
+  html {
+    max-width: 100%;
+    overflow-x: clip;
+    -webkit-text-size-adjust: 100%;
+  }
+
   body {
+    max-width: 100%;
+    overflow-x: clip;
     font-family: var(--font-sans);
     background-color: #FFFDF5;
     color: #112A56;

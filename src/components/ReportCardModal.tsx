@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
 import {
   Check,
@@ -115,7 +116,7 @@ export const ReportCardModal: React.FC<ReportCardModalProps> = ({
     }
   };
 
-  return (
+  const modalContent = (
     <AnimatePresence>
       {isOpen && (
         <motion.div
@@ -123,7 +124,7 @@ export const ReportCardModal: React.FC<ReportCardModalProps> = ({
           animate={{ opacity: 1 }}
           exit={shouldAnimate ? { opacity: 0 } : undefined}
           transition={{ duration: 0.16 }}
-          className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-5 bg-[#0E2954]/50 backdrop-blur-xs"
+          className="fixed inset-0 z-[100] flex items-center justify-center p-2.5 sm:p-5 bg-[#0E2954]/55 backdrop-blur-xs"
           onClick={(e) => {
             if (e.target === e.currentTarget) onClose();
           }}
@@ -133,10 +134,10 @@ export const ReportCardModal: React.FC<ReportCardModalProps> = ({
             animate={{ opacity: 1, scale: 1, y: 0 }}
             exit={shouldAnimate ? { opacity: 0, scale: 0.96, y: 8 } : undefined}
             transition={{ type: 'spring', stiffness: 360, damping: 28 }}
-            className="w-full max-w-2xl max-h-[92vh] flex flex-col p-1.5 rounded-[2rem] border-[2.5px] border-[#1D4ED8] shadow-2xl"
+            className="w-full max-w-2xl max-h-[calc(100dvh-1.5rem)] flex flex-col p-1 sm:p-1.5 rounded-[1.6rem] sm:rounded-[2rem] border-[2.5px] border-[#1D4ED8] shadow-2xl"
             style={{ backgroundColor: frameColorHex }}
           >
-            <div className="bg-white dark:bg-slate-900 border-[3px] border-[#0E2954] dark:border-slate-700 rounded-[1.6rem] p-4 sm:p-6 flex flex-col overflow-hidden">
+            <div className="min-h-0 bg-white dark:bg-slate-900 border-[2.5px] sm:border-[3px] border-[#0E2954] dark:border-slate-700 rounded-[1.3rem] sm:rounded-[1.6rem] p-4 sm:p-6 flex flex-col overflow-hidden">
               {/* Modal Header */}
               <div className="flex items-start justify-between gap-3 pb-3 border-b border-[#DCE8F5] dark:border-slate-800 shrink-0">
                 <div className="flex items-center gap-2.5 min-w-0">
@@ -203,7 +204,7 @@ export const ReportCardModal: React.FC<ReportCardModalProps> = ({
               )}
 
               {/* Scrollable iPad-Ready PNG Image Preview */}
-              <div className="flex-1 overflow-y-auto rounded-2xl bg-[#F1F5F9] dark:bg-slate-950 border border-[#DCE8F5] dark:border-slate-800 p-2 sm:p-3">
+              <div className="flex-1 min-h-0 overflow-y-auto rounded-2xl bg-[#F1F5F9] dark:bg-slate-950 border border-[#DCE8F5] dark:border-slate-800 p-2 sm:p-3">
                 {pngDataUrl ? (
                   <img
                     src={pngDataUrl}
@@ -229,4 +230,7 @@ export const ReportCardModal: React.FC<ReportCardModalProps> = ({
       )}
     </AnimatePresence>
   );
+
+  if (typeof document === 'undefined') return modalContent;
+  return createPortal(modalContent, document.body);
 };

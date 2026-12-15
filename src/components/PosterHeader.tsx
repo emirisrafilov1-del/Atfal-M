@@ -28,9 +28,9 @@ export const PosterHeroHeader: React.FC<PosterHeroHeaderProps> = ({
       initial={shouldAnimate ? { opacity: 0, y: 10, scale: 0.98 } : false}
       animate={{ opacity: 1, y: 0, scale: 1 }}
       transition={{ duration: 0.3 }}
-      className={`${compact ? 'pt-2 pb-1' : 'pt-3 pb-2'} flex flex-col items-center`}
+      className={`${compact ? 'pt-1.5 sm:pt-2 pb-1' : 'pt-2 sm:pt-3 pb-1.5 sm:pb-2'} w-full min-w-0 flex flex-col items-center`}
     >
-      <div className="relative w-full max-w-2xl flex flex-col items-center">
+      <div className="relative w-full max-w-2xl min-w-0 flex flex-col items-center">
         {/* Open Book & Olive Leaves perched on top */}
         <motion.div
           animate={isPlayful ? { y: [0, -3, 0] } : undefined}
@@ -39,10 +39,10 @@ export const PosterHeroHeader: React.FC<PosterHeroHeaderProps> = ({
               ? { duration: 4.5, repeat: Infinity, ease: 'easeInOut' }
               : undefined
           }
-          className={`relative z-10 ${compact ? '-mb-4' : '-mb-5'} flex items-end justify-center gap-1.5`}
+          className={`relative z-10 ${compact ? '-mb-3.5 sm:-mb-4' : '-mb-4 sm:-mb-5'} flex items-end justify-center gap-1 sm:gap-1.5`}
         >
           <svg
-            className={`${compact ? 'w-9 h-6' : 'w-11 h-8'} text-[#2E7D32] dark:text-emerald-400 shrink-0 -mr-1 mb-1`}
+            className={`${compact ? 'w-7 h-5 sm:w-9 sm:h-6' : 'w-8 h-6 sm:w-11 sm:h-8'} text-[#2E7D32] dark:text-emerald-400 shrink-0 -mr-1 mb-1`}
             viewBox="0 0 48 34"
             fill="none"
           >
@@ -73,7 +73,7 @@ export const PosterHeroHeader: React.FC<PosterHeroHeaderProps> = ({
           </svg>
 
           <svg
-            className={`${compact ? 'w-20 h-13' : 'w-24 h-16'} drop-shadow-xs shrink-0`}
+            className={`${compact ? 'w-16 h-10 sm:w-20 sm:h-13' : 'w-18 h-12 sm:w-24 sm:h-16'} drop-shadow-xs shrink-0`}
             viewBox="0 0 110 72"
             fill="none"
           >
@@ -107,7 +107,7 @@ export const PosterHeroHeader: React.FC<PosterHeroHeaderProps> = ({
           </svg>
 
           <svg
-            className={`${compact ? 'w-9 h-6' : 'w-11 h-8'} text-[#2E7D32] dark:text-emerald-400 shrink-0 -ml-1 mb-1 scale-x-[-1]`}
+            className={`${compact ? 'w-7 h-5 sm:w-9 sm:h-6' : 'w-8 h-6 sm:w-11 sm:h-8'} text-[#2E7D32] dark:text-emerald-400 shrink-0 -ml-1 mb-1 scale-x-[-1]`}
             viewBox="0 0 48 34"
             fill="none"
           >
@@ -140,23 +140,25 @@ export const PosterHeroHeader: React.FC<PosterHeroHeaderProps> = ({
 
         {/* Wide Sky-Blue Oval Title Banner */}
         <div
-          className="w-full p-1.5 rounded-[999px] border-[2.5px] border-[#1D4ED8] dark:border-slate-600 shadow-sm transition-colors duration-300"
+          className="w-full p-1 sm:p-1.5 rounded-[1.85rem] sm:rounded-[999px] border-[2.5px] border-[#1D4ED8] dark:border-slate-600 shadow-sm transition-colors duration-300"
           style={{ backgroundColor: frameColorHex }}
         >
           <div
-            className={`bg-gradient-to-b from-[#BCE8FC] via-[#E5F6FE] to-[#BCE8FC] dark:from-slate-800 dark:via-slate-900 dark:to-slate-800 border-[3px] border-[#0E2954] dark:border-slate-700 rounded-[999px] px-6 sm:px-12 ${
-              compact ? 'pt-5 pb-6' : 'pt-6 pb-8'
+            className={`bg-gradient-to-b from-[#BCE8FC] via-[#E5F6FE] to-[#BCE8FC] dark:from-slate-800 dark:via-slate-900 dark:to-slate-800 border-[3px] border-[#0E2954] dark:border-slate-700 rounded-[1.55rem] sm:rounded-[999px] px-4 sm:px-10 md:px-12 ${
+              compact ? 'pt-4 pb-5 sm:pt-5 sm:pb-6' : 'pt-5 pb-6 sm:pt-6 sm:pb-8'
             } text-center`}
           >
             <h1
               className={`font-display font-black ${
-                compact ? 'text-2xl sm:text-4xl' : 'text-3xl sm:text-5xl'
-              } leading-tight tracking-tight text-[#0E2954] dark:text-white [text-wrap:balance]`}
+                compact
+                  ? 'text-xl sm:text-3xl md:text-4xl'
+                  : 'text-[1.45rem] min-[390px]:text-[1.75rem] sm:text-4xl md:text-5xl'
+              } leading-tight tracking-tight text-[#0E2954] dark:text-white [text-wrap:balance] break-words`}
             >
               {title}
             </h1>
             {subtitle && (
-              <p className="mt-0.5 text-xs sm:text-sm font-semibold text-[#1D4ED8] dark:text-sky-300">
+              <p className="mt-0.5 text-[11px] sm:text-sm font-semibold text-[#1D4ED8] dark:text-sky-300">
                 {subtitle}
               </p>
             )}
@@ -254,7 +256,7 @@ export const PosterFrame: React.FC<PosterFrameProps> = ({
   if (borderStyle === 'classic') {
     return (
       <div
-        className={`bg-white dark:bg-slate-900 border-[2.5px] border-[#112A56] dark:border-slate-700 rounded-3xl shadow-xs ${className} ${innerClassName}`}
+        className={`w-full min-w-0 bg-white dark:bg-slate-900 border-[2.5px] border-[#112A56] dark:border-slate-700 rounded-3xl shadow-xs ${className} ${innerClassName}`}
       >
         {children}
       </div>
@@ -263,11 +265,11 @@ export const PosterFrame: React.FC<PosterFrameProps> = ({
 
   return (
     <div
-      className={`p-1.5 sm:p-2 rounded-[2rem] border-[2.5px] border-[#1D4ED8] dark:border-slate-600 shadow-sm transition-colors duration-300 ${className}`}
+      className={`w-full min-w-0 p-1 sm:p-2 rounded-[1.5rem] sm:rounded-[2rem] border-[2.5px] border-[#1D4ED8] dark:border-slate-600 shadow-sm transition-colors duration-300 ${className}`}
       style={{ backgroundColor: frameColorHex }}
     >
       <div
-        className={`bg-white dark:bg-slate-900 border-[3px] border-[#1D4ED8] dark:border-slate-700 rounded-[1.55rem] overflow-hidden ${innerClassName}`}
+        className={`min-w-0 bg-white dark:bg-slate-900 border-[2.5px] sm:border-[3px] border-[#1D4ED8] dark:border-slate-700 rounded-[1.2rem] sm:rounded-[1.55rem] overflow-hidden ${innerClassName}`}
       >
         {children}
       </div>
