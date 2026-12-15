@@ -1,0 +1,72 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" fill="none">
+  <defs>
+    <linearGradient id="skyBg" x1="0" y1="0" x2="512" y2="512" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#22B8FF" />
+      <stop offset="100%" stop-color="#1565E8" />
+    </linearGradient>
+    <radialGradient id="sunGlow" cx="50%" cy="48%" r="42%">
+      <stop offset="0%" stop-color="#FFE47A" stop-opacity="0.92" />
+      <stop offset="55%" stop-color="#FCD34D" stop-opacity="0.32" />
+      <stop offset="100%" stop-color="#22B8FF" stop-opacity="0" />
+    </radialGradient>
+  </defs>
+
+  <rect width="512" height="512" rx="112" fill="url(#skyBg)" />
+  <circle cx="256" cy="246" r="210" fill="url(#sunGlow)" />
+
+  <!-- Open Schoolbook -->
+  <path
+    d="M112 186 C112 174 122 166 134 166 L216 166 C238 166 250 180 256 196 C262 180 274 166 296 166 L378 166 C390 166 400 174 400 186 L400 326 C400 338 390 346 378 346 L274 346 C266 346 261 354 256 354 C251 354 246 346 238 346 L134 346 C122 346 112 338 112 326 Z"
+    fill="#0E2954"
+  />
+  <!-- Left Page -->
+  <path
+    d="M128 186 C128 180 133 176 139 176 L214 176 C234 176 246 190 250 206 L250 334 C244 328 232 324 214 324 L139 324 C133 324 128 319 128 313 Z"
+    fill="#FFFFFF"
+  />
+  <!-- Right Page -->
+  <path
+    d="M384 186 C384 180 379 176 373 176 L298 176 C278 176 266 190 262 206 L262 334 C268 328 280 324 298 324 L373 324 C379 324 384 319 384 313 Z"
+    fill="#FFFFFF"
+  />
+  <!-- Bookmark Ribbon -->
+  <path
+    d="M276 176 L310 176 L310 262 L293 248 L276 262 Z"
+    fill="#FFD43B"
+    stroke="#0E2954"
+    stroke-width="6"
+    stroke-linejoin="round"
+  />
+
+  <!-- Star -->
+  <path
+    d="M342 152 L351 170 L371 173 L356 187 L360 207 L342 197 L324 207 L328 187 L313 173 L333 170 Z"
+    fill="#FFE135"
+    stroke="#0E2954"
+    stroke-width="8"
+    stroke-linejoin="round"
+  />
+
+  <!-- 5M Badge -->
+  <rect
+    x="266"
+    y="258"
+    width="156"
+    height="98"
+    rx="26"
+    fill="#FFE135"
+    stroke="#0E2954"
+    stroke-width="12"
+  />
+  <text
+    x="344"
+    y="328"
+    text-anchor="middle"
+    font-family="Nunito, Arial, sans-serif"
+    font-weight="900"
+    font-size="66"
+    fill="#0E2954"
+  >
+    5М
+  </text>
+</svg>

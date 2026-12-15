@@ -6,6 +6,7 @@ import {
   CalendarDays,
   Calculator,
   CheckCircle2,
+  FileImage,
   GraduationCap,
   Lock,
   RefreshCw,
@@ -17,14 +18,21 @@ import {
 import { SheetTabInfo } from '../services/googleSheets';
 import { AnimationIntensity, BorderStyle } from '../data/schoolData';
 import { PosterFrame } from './PosterHeader';
+import { NotebookAchievements } from './NotebookAchievements';
+import { ReportCardModal } from './ReportCardModal';
 import {
   calculateTargetAdvice,
   extractNumericGrades,
   extractStudentSubjectSummary,
+  filterClass5MSubjects,
   getGradeChipStyle,
   parseSheetLayout,
   SheetSectionExtracted,
 } from '../utils/gradebookParser';
+import {
+  computeStudentAchievements,
+  SubjectSummaryRecord,
+} from '../utils/studentAnalytics';
 
 interface GradebookDiaryViewProps {
   sheets: SheetTabInfo[];
@@ -66,10 +74,7 @@ export const GradebookDiaryView: React.FC<GradebookDiaryViewProps> = ({
   const isPlayful = effectiveIntensity === 'playful';
 
   const subjectSheets = useMemo(
-    () =>
-      sheets.filter(
-        (s) => !/итогов/i.test(s.title) && !/шаблон|инструкц/i.test(s.title)
-      ),
+    () => filterClass5MSubjects(sheets),
     [sheets]
   );
 
@@ -88,6 +93,7 @@ export const GradebookDiaryView: React.FC<GradebookDiaryViewProps> = ({
   const [studentPickerQuery, setStudentPickerQuery] = useState('');
   const [simSubjectTitle, setSimSubjectTitle] = useState<string | null>(null);
   const [simAddedGrades, setSimAddedGrades] = useState<number[]>([]);
+  const [showReportModal, setShowReportModal] = useState(false);
 
   // Batch load missing subject sheets when diary is opened and student is selected
   useEffect(() => {
@@ -233,6 +239,25 @@ export const GradebookDiaryView: React.FC<GradebookDiaryViewProps> = ({
       counts,
     };
   }, [subjectCards]);
+
+  const studentRecords = useMemo<SubjectSummaryRecord[]>(() => {
+    return subjectCards
+      .filter((item) => item.summary !== null)
+      .map((item) => ({
+        subject: item.sheet.title,
+        sheetId: item.sheet.sheetId,
+        quarterLabel: item.summary!.sectionLabel,
+        average: item.summary!.average,
+        counts: item.summary!.counts,
+        entries: item.summary!.entries,
+        teacherLine: item.summary!.teacherLine,
+      }));
+  }, [subjectCards]);
+
+  const achievements = useMemo(
+    () => computeStudentAchievements(studentRecords),
+    [studentRecords]
+  );
 
   const filteredCards = useMemo(() => {
     let list = subjectCards;
@@ -514,8 +539,8 @@ export const GradebookDiaryView: React.FC<GradebookDiaryViewProps> = ({
 
         {/* Diary Filters Toolbar */}
         <div className="pt-3 border-t border-[#E2E8F0] dark:border-slate-800 flex flex-col md:flex-row md:items-center md:justify-between gap-3">
-          <div className="flex flex-wrap items-center gap-2">
-            <div className="relative min-w-[200px] flex-1 sm:flex-none">
+          <div className="flex flex-wrap items-center gap-2 min-w-0">
+            <div className="relative min-w-0 sm:min-w-[200px] flex-1 sm:flex-none">
               <Search className="w-4 h-4 text-[#64748B] absolute left-3 top-1/2 -translate-y-1/2" />
               <input
                 type="text"
@@ -536,7 +561,7 @@ export const GradebookDiaryView: React.FC<GradebookDiaryViewProps> = ({
               )}
             </div>
 
-            <div className="inline-flex items-center gap-1 p-1 bg-[#F1F5F9] dark:bg-slate-800 rounded-xl">
+            <div className="flex flex-wrap items-center gap-1 p-1 bg-[#F1F5F9] dark:bg-slate-800 rounded-xl max-w-full">
               {(
                 [
                   { id: 'all', label: 'Все' },
@@ -571,23 +596,41 @@ export const GradebookDiaryView: React.FC<GradebookDiaryViewProps> = ({
               }`}
             >
               <CalendarDays className="w-3.5 h-3.5" />
-              Даты на оценках
+              Показывать даты
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setShowReportModal(true)}
+              disabled={studentRecords.length === 0}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-bold rounded-xl bg-[#FFE135] border-2 border-[#0E2954] text-[#0E2954] hover:brightness-95 disabled:opacity-45 whitespace-nowrap shrink-0 cursor-pointer"
+            >
+              <FileImage className="w-3.5 h-3.5" />
+              Карточка-отчёт (iPad)
             </button>
 
             {finalSheet && (
               <button
                 type="button"
                 onClick={onOpenFinalGrades}
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-bold rounded-xl bg-[#FFD43B] border border-[#112A56] text-[#112A56] hover:brightness-95 whitespace-nowrap shrink-0 cursor-pointer"
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-bold rounded-xl bg-[#112A56] text-white dark:bg-sky-600 hover:opacity-90 whitespace-nowrap shrink-0 cursor-pointer"
               >
                 <CheckCircle2 className="w-3.5 h-3.5" />
-                Табель итоговых
+                Итоговые за четверть
               </button>
             )}
           </div>
         </div>
         </PosterFrame>
       </motion.div>
+
+      {/* School-Notebook Styled Student Achievements */}
+      {studentRecords.length > 0 && (
+        <NotebookAchievements
+          achievements={achievements}
+          enableAnimations={enableAnimations}
+        />
+      )}
 
       {/* Per-Subject Cards Grid */}
       {filteredCards.length === 0 ? (
@@ -825,7 +868,7 @@ export const GradebookDiaryView: React.FC<GradebookDiaryViewProps> = ({
                     }`}
                   >
                     <Calculator className="w-3.5 h-3.5" />
-                    Посчитать балл
+                    Что если получу...
                   </button>
 
                   <button
@@ -833,7 +876,7 @@ export const GradebookDiaryView: React.FC<GradebookDiaryViewProps> = ({
                     onClick={() => onOpenSubjectSheet(sheet, selectedQuarter)}
                     className="inline-flex items-center gap-1 px-3 py-1.5 text-xs font-bold text-[#0891D1] hover:bg-[#E5F4FC] dark:hover:bg-slate-800 rounded-xl transition-colors cursor-pointer"
                   >
-                    Открыть лист
+                    Весь журнал
                     <ArrowRight className="w-3.5 h-3.5" />
                   </button>
                 </div>
@@ -842,6 +885,16 @@ export const GradebookDiaryView: React.FC<GradebookDiaryViewProps> = ({
           })}
         </div>
       )}
+
+      <ReportCardModal
+        isOpen={showReportModal}
+        onClose={() => setShowReportModal(false)}
+        studentName={myStudentName}
+        quarterLabel={selectedQuarter}
+        records={studentRecords}
+        frameColorHex={frameColorHex}
+        enableAnimations={enableAnimations}
+      />
     </div>
   );
 };

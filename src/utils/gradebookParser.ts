@@ -80,6 +80,61 @@ export const FINAL_QUARTER_META: Array<{
   { key: 'year', label: 'Годовая', shortLabel: 'Год' },
 ];
 
+const CLASS_5M_SUBJECT_ROOTS = [
+  'русск',
+  'литерат',
+  'математ',
+  'алгебр',
+  'геометр',
+  'английс',
+  'англ',
+  'географ',
+  'биолог',
+  'истор',
+];
+
+const CLASS_5M_EXCLUDED_ROOTS = [
+  'араб',
+  'коран',
+  'информат',
+  'таджвид',
+  'ислам',
+  'физкульт',
+  'физра',
+  'музык',
+  'изо',
+  'рисован',
+  'труд',
+  'технолог',
+  'обж',
+  'обществ',
+  'физик',
+  'хими',
+];
+
+export function isClass5MSubject(title: string): boolean {
+  const norm = title.trim().toLowerCase();
+  if (!norm) return false;
+  if (CLASS_5M_EXCLUDED_ROOTS.some((ex) => norm.includes(ex))) {
+    return false;
+  }
+  return CLASS_5M_SUBJECT_ROOTS.some((root) => norm.includes(root));
+}
+
+export function filterClass5MSubjects<T extends { title: string }>(
+  sheets: T[]
+): T[] {
+  const nonMeta = sheets.filter(
+    (s) => !/итогов/i.test(s.title) && !/шаблон|инструкц/i.test(s.title)
+  );
+  const matched = nonMeta.filter((s) => isClass5MSubject(s.title));
+  return matched.length > 0
+    ? matched
+    : nonMeta.filter(
+        (s) => !CLASS_5M_EXCLUDED_ROOTS.some((ex) => s.title.toLowerCase().includes(ex))
+      );
+}
+
 export function colIndexToLetterShort(colIndex: number): string {
   let n = colIndex;
   let result = '';
@@ -122,19 +177,38 @@ export function hasAbsenceMark(value: string): boolean {
   return v.split('/').some((part) => part.trim() === 'Н');
 }
 
+export function isDoneHwMark(raw: string): boolean {
+  const v = raw.trim();
+  if (!v) return false;
+  return (
+    v.includes('✅') ||
+    v === '✓' ||
+    v === '✔️' ||
+    v.toUpperCase() === 'ДЗ+'
+  );
+}
+
+export function isMissedHwMark(raw: string): boolean {
+  const v = raw.trim();
+  if (!v) return false;
+  if (v.includes('❌')) return true;
+  const upper = v.toUpperCase();
+  if (upper === 'Х' || upper === 'X' || upper === 'ДЗ-') return true;
+  return v
+    .split('/')
+    .some((part) => {
+      const p = part.trim().toUpperCase();
+      return p === 'Х' || p === 'X' || p.includes('❌');
+    });
+}
+
 export function classifyCellKind(
   value: string
 ): 'grade' | 'hw' | 'absent' | 'other' {
   const raw = value.trim();
   if (!raw) return 'other';
   if (extractNumericGrades([raw]).length > 0) return 'grade';
-  if (
-    raw.includes('✅') ||
-    raw === '✓' ||
-    raw === '✔️' ||
-    raw.includes('❌') ||
-    raw.toUpperCase() === 'ДЗ+'
-  ) {
+  if (isDoneHwMark(raw) || isMissedHwMark(raw)) {
     return 'hw';
   }
   if (hasAbsenceMark(raw)) return 'absent';
@@ -145,10 +219,10 @@ export function getGradeChipStyle(value: string): string {
   const raw = value.trim();
   const v = raw.toUpperCase();
   if (!v) return 'text-[#94A3B8] hover:bg-[#F1F5F9] dark:hover:bg-slate-800';
-  if (raw.includes('✅') || raw === '✓' || raw === '✔️' || v === 'ДЗ+') {
+  if (isDoneHwMark(raw)) {
     return 'bg-[#ECFDF5] text-[#047857] border border-[#6EE7B7] font-bold';
   }
-  if (raw.includes('❌')) {
+  if (isMissedHwMark(raw)) {
     return 'bg-[#FEF2F2] text-[#B91C1C] border border-[#FECACA] font-bold';
   }
   const nums = extractNumericGrades([raw]);
@@ -194,9 +268,9 @@ export function summarizeMarks(cells: string[]): StudentMarkCounts {
   for (const raw of cells) {
     const val = raw.trim();
     if (!val) continue;
-    if (val.includes('✅') || val === '✓' || val === '✔️') {
+    if (isDoneHwMark(val)) {
       counts.hwDone++;
-    } else if (val.includes('❌')) {
+    } else if (isMissedHwMark(val)) {
       counts.hwMissed++;
     }
     if (hasAbsenceMark(val)) {

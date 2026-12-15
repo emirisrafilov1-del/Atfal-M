@@ -18,6 +18,7 @@ import {
   Download,
   ExternalLink,
   Eye,
+  FileImage,
   GraduationCap,
   HelpCircle,
   LayoutGrid,
@@ -46,10 +47,6 @@ import {
   DEFAULT_SHEET_GID,
   DEFAULT_SPREADSHEET_ID,
   DEFAULT_SPREADSHEET_URL,
-  fetchPublicSheetValues,
-  fetchPublicSpreadsheetMeta,
-  fetchSheetValues,
-  fetchSpreadsheetMeta,
   parseSpreadsheetInput,
   PendingCellChange,
   SheetsApiError,
@@ -57,24 +54,48 @@ import {
   SpreadsheetMetadata,
 } from '../services/googleSheets';
 import {
+  clearSpreadsheetCache,
+  getOrFetchSheetValues,
+  getOrFetchSpreadsheetMeta,
+  loadSavedSheetConfig,
+  loadSavedStudentName,
+  MY_NAME_SYNC_EVENT,
+  preloadSheetsInBatches,
+  saveStudentName,
+  SHEET_URL_STORAGE_KEY,
+} from '../services/gradebookCache';
+import {
   calculateTargetAdvice,
   classifyCellKind,
   extractNumericGrades,
+  filterClass5MSubjects,
   FINAL_QUARTER_META,
   FinalQuarterKey,
   FinalQuarterValues,
   getGradeChipStyle,
   hasAbsenceMark,
+  isClass5MSubject,
+  isDoneHwMark,
+  isMissedHwMark,
   parseFinalGradesData,
   parseNumericAverage,
   parseSheetLayout,
   SheetSection,
   summarizeMarks,
 } from '../utils/gradebookParser';
+import {
+  buildStudentSubjectRecords,
+  computeStudentAchievements,
+  SubjectSummaryRecord,
+} from '../utils/studentAnalytics';
 import { AnimationIntensity, BorderStyle } from '../data/schoolData';
 import { GradebookDiaryView } from './GradebookDiaryView';
 import { GoogleSignInButton } from './GoogleSignInButton';
+import { NotebookAchievements } from './NotebookAchievements';
 import { PosterFrame, PosterHeroHeader } from './PosterHeader';
+import { ReportCardModal } from './ReportCardModal';
+
+type GradebookMode = 'subjects' | 'diary' | 'final';
 
 interface GradebookViewProps {
   user: User | null;
@@ -86,43 +107,13 @@ interface GradebookViewProps {
   authNotice?: string | null;
   subjectHint?: string | null;
   onClearSubjectHint?: () => void;
+  onOpenLeaderboard?: () => void;
   frameColorHex: string;
   enableAnimations?: boolean;
   animationIntensity?: AnimationIntensity;
   borderStyle?: BorderStyle;
 }
 
-const MY_NAME_STORAGE_KEY = 'atfal_5m_my_name_v1';
-const SHEET_URL_STORAGE_KEY = 'atfal_5m_sheet_url_v1';
-
-function loadSavedSheetConfig(): {
-  url: string;
-  spreadsheetId: string;
-  gid: number | null;
-} {
-  try {
-    const saved = localStorage.getItem(SHEET_URL_STORAGE_KEY);
-    if (saved) {
-      const parsed = parseSpreadsheetInput(saved);
-      if (parsed.spreadsheetId) {
-        return {
-          url: saved,
-          spreadsheetId: parsed.spreadsheetId,
-          gid: parsed.gid,
-        };
-      }
-    }
-  } catch {
-    // Ignore storage errors
-  }
-  return {
-    url: DEFAULT_SPREADSHEET_URL,
-    spreadsheetId: DEFAULT_SPREADSHEET_ID,
-    gid: DEFAULT_SHEET_GID,
-  };
-}
-
-type GradebookMode = 'subjects' | 'diary' | 'final';
 type SortMode = 'sheet' | 'name' | 'avg-desc' | 'avg-asc';
 type GpaFilter = 'all' | 'honor' | 'good' | 'attention';
 type TableDisplayMode = 'table' | 'cards';
@@ -139,6 +130,7 @@ export const GradebookView: React.FC<GradebookViewProps> = ({
   authNotice,
   subjectHint,
   onClearSubjectHint,
+  onOpenLeaderboard,
   frameColorHex,
   enableAnimations = true,
   animationIntensity = 'playful',
@@ -169,6 +161,9 @@ export const GradebookView: React.FC<GradebookViewProps> = ({
     initialSheetConfig.gid
   );
   const [showToolsShelf, setShowToolsShelf] = useState(false);
+  const [isLoadingRating, setIsLoadingRating] = useState(false);
+  const [showReportModal, setShowReportModal] = useState(false);
+
   const [showUrlEditor, setShowUrlEditor] = useState(false);
   const [showTeacherPanel, setShowTeacherPanel] = useState(false);
   const [showAuthHelp, setShowAuthHelp] = useState(false);
@@ -184,23 +179,23 @@ export const GradebookView: React.FC<GradebookViewProps> = ({
     useState<ModalEntryFilter>('all');
   const [modalSimGrades, setModalSimGrades] = useState<number[]>([]);
 
-  const [myStudentName, setMyStudentName] = useState<string>(() => {
-    try {
-      return localStorage.getItem(MY_NAME_STORAGE_KEY) || '';
-    } catch {
-      return '';
-    }
-  });
+  const [myStudentName, setMyStudentName] = useState<string>(() =>
+    loadSavedStudentName()
+  );
+
+  useEffect(() => {
+    const onNameSync = (e: Event) => {
+      const detailName = (e as CustomEvent<{ name?: string }>).detail?.name;
+      setMyStudentName(detailName ?? loadSavedStudentName());
+    };
+    window.addEventListener(MY_NAME_SYNC_EVENT, onNameSync);
+    return () => window.removeEventListener(MY_NAME_SYNC_EVENT, onNameSync);
+  }, []);
 
   const handleSelectMyName = (name: string) => {
     setMyStudentName(name);
     setMySimGrades([]);
-    try {
-      if (name) localStorage.setItem(MY_NAME_STORAGE_KEY, name);
-      else localStorage.removeItem(MY_NAME_STORAGE_KEY);
-    } catch {
-      // Ignore storage errors
-    }
+    saveStudentName(name);
   };
 
   const [meta, setMeta] = useState<SpreadsheetMetadata | null>(null);
@@ -262,9 +257,10 @@ export const GradebookView: React.FC<GradebookViewProps> = ({
       if (!forceRefresh && sheetCacheRef.current[key]) {
         return sheetCacheRef.current[key];
       }
-      const values = isTeacherMode
-        ? await fetchSheetValues(activeSpreadsheetId, sheet.title)
-        : await fetchPublicSheetValues(activeSpreadsheetId, sheet.sheetId);
+      const values = await getOrFetchSheetValues(activeSpreadsheetId, sheet, {
+        useOAuth: isTeacherMode,
+        forceRefresh,
+      });
 
       sheetCacheRef.current = { ...sheetCacheRef.current, [key]: values };
       setSheetCacheMap((prev) => ({ ...prev, [key]: values }));
@@ -318,9 +314,11 @@ export const GradebookView: React.FC<GradebookViewProps> = ({
       setErrorMessage(null);
       setManualHeaderRowIdx(null);
       try {
-        const values = useOAuth
-          ? await fetchSheetValues(sheetId, tabTitle)
-          : await fetchPublicSheetValues(sheetId, tabGid);
+        const values = await getOrFetchSheetValues(
+          sheetId,
+          { sheetId: tabGid, title: tabTitle, rowCount: 100, columnCount: 26 },
+          { useOAuth, forceRefresh: options?.forceRefresh }
+        );
 
         sheetCacheRef.current = {
           ...sheetCacheRef.current,
@@ -376,16 +374,21 @@ export const GradebookView: React.FC<GradebookViewProps> = ({
       sheetCacheRef.current = {};
       setSheetCacheMap({});
       try {
-        const fetchedMeta = useOAuth
-          ? await fetchSpreadsheetMeta(sheetId)
-          : await fetchPublicSpreadsheetMeta(sheetId);
+        const fetchedMeta = await getOrFetchSpreadsheetMeta(sheetId, {
+          useOAuth,
+        });
         setMeta(fetchedMeta);
 
-        let initialTab = fetchedMeta.sheets[0];
+        const valid5MSheets = filterClass5MSubjects(fetchedMeta.sheets);
+        let initialTab = valid5MSheets[0] || fetchedMeta.sheets[0];
         if (subjectHint) {
-          const hintMatch = fetchedMeta.sheets.find((s) =>
-            s.title.toLowerCase().includes(subjectHint.toLowerCase())
-          );
+          const hintMatch =
+            valid5MSheets.find((s) =>
+              s.title.toLowerCase().includes(subjectHint.toLowerCase())
+            ) ||
+            fetchedMeta.sheets.find((s) =>
+              s.title.toLowerCase().includes(subjectHint.toLowerCase())
+            );
           if (hintMatch) {
             initialTab = hintMatch;
           }
@@ -393,7 +396,10 @@ export const GradebookView: React.FC<GradebookViewProps> = ({
           const gidMatch = fetchedMeta.sheets.find(
             (s) => s.sheetId === preferredGid
           );
-          if (gidMatch) {
+          if (
+            gidMatch &&
+            (isClass5MSubject(gidMatch.title) || /итогов/i.test(gidMatch.title))
+          ) {
             initialTab = gidMatch;
           }
         }
@@ -405,7 +411,7 @@ export const GradebookView: React.FC<GradebookViewProps> = ({
             initialTab.title,
             initialTab.sheetId,
             useOAuth,
-            { forceRefresh: true }
+            { forceRefresh: false }
           );
         }
       } catch (err) {
@@ -619,7 +625,7 @@ export const GradebookView: React.FC<GradebookViewProps> = ({
         const subHeaderLower = (rawHeaderRow[c] || '').toLowerCase();
         const isHwHeader = /дз|дом/.test(subHeaderLower);
         const hasHwMark = colValues.some(
-          (v) => v.includes('✅') || v.includes('❌') || v === '✓' || v === '✔️'
+          (v) => isDoneHwMark(v) || isMissedHwMark(v)
         );
         if (!isHwHeader && !hasHwMark) continue;
       }
@@ -767,12 +773,59 @@ export const GradebookView: React.FC<GradebookViewProps> = ({
   );
 
   const regularSheets = useMemo(
-    () =>
-      (meta?.sheets || []).filter(
-        (s) => !/итогов/i.test(s.title) && !/шаблон|инструкц/i.test(s.title)
-      ),
+    () => filterClass5MSubjects(meta?.sheets || []),
     [meta]
   );
+
+  const ensureAllSubjectsCached = useCallback(
+    async (forceRefresh = false) => {
+      if (regularSheets.length === 0) return;
+      const missing = forceRefresh
+        ? regularSheets
+        : regularSheets.filter((s) => !sheetCacheRef.current[String(s.sheetId)]);
+      if (missing.length === 0) return;
+
+      setIsLoadingRating(true);
+      try {
+        if (forceRefresh) {
+          clearSpreadsheetCache(activeSpreadsheetId);
+        }
+        const loadedMap = await preloadSheetsInBatches(
+          activeSpreadsheetId,
+          missing,
+          {
+            useOAuth: isTeacherMode,
+            forceRefresh,
+            batchSize: 4,
+          }
+        );
+        sheetCacheRef.current = { ...sheetCacheRef.current, ...loadedMap };
+        setSheetCacheMap((prev) => ({ ...prev, ...loadedMap }));
+      } finally {
+        setIsLoadingRating(false);
+      }
+    },
+    [regularSheets, activeSpreadsheetId, isTeacherMode]
+  );
+
+  const myMultiSubjectRecords = useMemo<SubjectSummaryRecord[]>(() => {
+    if (!myStudentName || regularSheets.length === 0) return [];
+    return buildStudentSubjectRecords(
+      regularSheets,
+      sheetCacheMap,
+      myStudentName
+    );
+  }, [myStudentName, regularSheets, sheetCacheMap]);
+
+  const myAchievements = useMemo(
+    () => computeStudentAchievements(myMultiSubjectRecords),
+    [myMultiSubjectRecords]
+  );
+
+  const handleOpenReportCardFromSubjects = async () => {
+    await ensureAllSubjectsCached(false);
+    setShowReportModal(true);
+  };
 
   const handleSwitchTab = (
     tabTitle: string,
@@ -816,6 +869,7 @@ export const GradebookView: React.FC<GradebookViewProps> = ({
       setPendingRefreshTab(activeSheetTitle);
       return;
     }
+    clearSpreadsheetCache(activeSpreadsheetId);
     if (gradebookMode === 'diary') {
       sheetCacheRef.current = {};
       setSheetCacheMap({});
@@ -930,9 +984,11 @@ export const GradebookView: React.FC<GradebookViewProps> = ({
 
   const activeFinalSubjects = useMemo(() => {
     if (!parsedFinalGrades) return [];
-    return showAllFinalSubjects
+    const pool = showAllFinalSubjects
       ? parsedFinalGrades.subjects
       : parsedFinalGrades.gradedSubjects;
+    const only5M = pool.filter((s) => isClass5MSubject(s.name));
+    return only5M.length > 0 ? only5M : pool;
   }, [parsedFinalGrades, showAllFinalSubjects]);
 
   const studentNamesList = useMemo(() => {
@@ -1097,9 +1153,10 @@ export const GradebookView: React.FC<GradebookViewProps> = ({
     for (const c of allDataColIndices) {
       const val = (row[c] ?? '').trim();
       if (!val) continue;
-      const isOnlyHwEmoji =
-        val === '✅' || val === '✓' || val === '✔️' || val === '❌';
-      if (isOnlyHwEmoji) continue;
+      const isOnlyHwMark =
+        extractNumericGrades([val]).length === 0 &&
+        (isDoneHwMark(val) || isMissedHwMark(val));
+      if (isOnlyHwMark) continue;
 
       const dateStr = rawDateHeaderRow?.[c]?.trim() || '';
       const subStr = rawHeaderRow[c]?.trim() || '';
@@ -1618,19 +1675,19 @@ export const GradebookView: React.FC<GradebookViewProps> = ({
               {
                 id: 'subjects' as GradebookMode,
                 label: 'По предметам',
-                subtitle: 'Журнал класса',
+                subtitle: 'Оценки по урокам',
                 Icon: BookOpen,
               },
               {
                 id: 'diary' as GradebookMode,
                 label: 'Мой дневник',
-                subtitle: 'Все мои предметы сразу',
+                subtitle: 'Все 7 предметов сразу',
                 Icon: NotebookTabs,
               },
               {
                 id: 'final' as GradebookMode,
                 label: 'Итоговые оценки',
-                subtitle: 'Табель за четверть и год',
+                subtitle: 'Табель за четверть',
                 Icon: Award,
               },
             ] as const
@@ -1676,7 +1733,7 @@ export const GradebookView: React.FC<GradebookViewProps> = ({
           })}
         </div>
 
-        {/* Collapsible Tools Shelf ("по полочкам") */}
+        {/* Collapsible Tools Shelf ("Инструменты" -> Действия с таблицей) */}
         <AnimatePresence>
           {showToolsShelf && (
             <motion.div
@@ -1686,141 +1743,154 @@ export const GradebookView: React.FC<GradebookViewProps> = ({
               transition={{ duration: 0.2 }}
               className="overflow-hidden"
             >
-              <div className="pt-3 border-t border-[#E2E8F0] dark:border-slate-800 flex flex-wrap items-center gap-2">
-                <button
-                  type="button"
-                  onClick={() => setShowUrlEditor((v) => !v)}
-                  className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold text-[#112A56] dark:text-white bg-[#F8FBFE] dark:bg-slate-800 border border-[#CBD8E6] dark:border-slate-700 rounded-xl hover:bg-[#EEF6FC] whitespace-nowrap shrink-0 cursor-pointer"
-                >
-                  <Link2 className="w-3.5 h-3.5" />
-                  Ссылка на таблицу
-                </button>
-
-                <a
-                  href={directSheetUrl}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold text-[#112A56] dark:text-white bg-[#F8FBFE] dark:bg-slate-800 border border-[#CBD8E6] dark:border-slate-700 rounded-xl hover:bg-[#EEF6FC] whitespace-nowrap shrink-0"
-                >
-                  <ExternalLink className="w-3.5 h-3.5" />
-                  Открыть Google Таблицу
-                </a>
-
-                <button
-                  type="button"
-                  onClick={handleExportCsv}
-                  disabled={draftRows.length === 0}
-                  className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold text-[#112A56] dark:text-white bg-[#F8FBFE] dark:bg-slate-800 border border-[#CBD8E6] dark:border-slate-700 rounded-xl hover:bg-[#EEF6FC] disabled:opacity-45 whitespace-nowrap shrink-0 cursor-pointer"
-                >
-                  <Download className="w-3.5 h-3.5" />
-                  Скачать CSV
-                </button>
-
-                {!isTeacherMode && (
+              <div className="pt-3 border-t border-[#E2E8F0] dark:border-slate-800 space-y-3">
+                <div className="flex flex-wrap items-center gap-2">
                   <button
                     type="button"
-                    onClick={() => setShowTeacherPanel((v) => !v)}
-                    className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold text-[#475569] dark:text-slate-300 bg-[#F8FBFE] dark:bg-slate-800 border border-[#CBD8E6] dark:border-slate-700 rounded-xl hover:text-[#112A56] whitespace-nowrap shrink-0 cursor-pointer"
+                    onClick={() => setShowUrlEditor((v) => !v)}
+                    className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold text-[#112A56] dark:text-white bg-[#F8FBFE] dark:bg-slate-800 border border-[#CBD8E6] dark:border-slate-700 rounded-xl hover:bg-[#EEF6FC] whitespace-nowrap shrink-0 cursor-pointer"
                   >
-                    <Lock className="w-3.5 h-3.5" />
-                    Редактирование (для учителя)
+                    <Link2 className="w-3.5 h-3.5" />
+                    Другая Google Таблица
                   </button>
-                )}
-              </div>
 
-              {showUrlEditor && (
-                <form
-                  onSubmit={handleApplyUrl}
-                  className="mt-3 pt-3 border-t border-[#E2E8F0] dark:border-slate-800 flex flex-col sm:flex-row gap-2.5"
-                >
-                  <input
-                    type="text"
-                    value={spreadsheetInput}
-                    onChange={(e) => setSpreadsheetInput(e.target.value)}
-                    placeholder="Вставьте ссылку на Google Таблицу или её ID"
-                    className="flex-1 px-3.5 py-2 text-xs sm:text-sm text-[#112A56] dark:text-white bg-[#FFFDF8] dark:bg-slate-800 border border-[#CBD8E6] dark:border-slate-700 rounded-xl focus:outline-none focus:border-[#1D4ED8]"
-                  />
+                  <a
+                    href={directSheetUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold text-[#112A56] dark:text-white bg-[#F8FBFE] dark:bg-slate-800 border border-[#CBD8E6] dark:border-slate-700 rounded-xl hover:bg-[#EEF6FC] whitespace-nowrap shrink-0"
+                  >
+                    <ExternalLink className="w-3.5 h-3.5" />
+                    Открыть в Google Таблицах
+                  </a>
+
                   <button
-                    type="submit"
-                    className="px-4 py-2 text-xs font-semibold bg-[#1D4ED8] dark:bg-[#FFD43B] text-white dark:text-[#112A56] rounded-xl hover:opacity-90 whitespace-nowrap shrink-0 cursor-pointer"
+                    type="button"
+                    onClick={handleExportCsv}
+                    disabled={draftRows.length === 0}
+                    className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold text-[#112A56] dark:text-white bg-[#F8FBFE] dark:bg-slate-800 border border-[#CBD8E6] dark:border-slate-700 rounded-xl hover:bg-[#EEF6FC] disabled:opacity-45 whitespace-nowrap shrink-0 cursor-pointer"
                   >
-                    Подключить таблицу
+                    <Download className="w-3.5 h-3.5" />
+                    Скачать таблицу (Excel)
                   </button>
-                  {activeSpreadsheetId !== DEFAULT_SPREADSHEET_ID && (
+
+                  {onOpenLeaderboard && (
                     <button
                       type="button"
-                      onClick={handleResetSheetUrl}
-                      className="px-3.5 py-2 text-xs font-semibold text-[#1D4ED8] dark:text-sky-300 bg-[#E5F4FC] dark:bg-slate-800 border border-[#93C5FD] dark:border-slate-700 rounded-xl hover:opacity-90 whitespace-nowrap shrink-0 cursor-pointer"
+                      onClick={onOpenLeaderboard}
+                      className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-bold text-[#0E2954] bg-[#FFE135] border border-[#0E2954]/25 rounded-xl hover:brightness-95 whitespace-nowrap shrink-0 cursor-pointer"
                     >
-                      Таблица 5М по умолчанию
+                      <Award className="w-3.5 h-3.5" />
+                      Открыть Топ класса
                     </button>
                   )}
-                </form>
-              )}
 
-              {showTeacherPanel && !isTeacherMode && (
-                <div className="mt-3 p-4 rounded-2xl bg-[#F8FBFE] dark:bg-slate-800/70 border border-[#DCE8F5] dark:border-slate-700 space-y-3">
-                  <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
-                    <div className="text-xs text-[#334E7B] dark:text-slate-300 leading-relaxed">
-                      <strong className="text-[#112A56] dark:text-white">
-                        Для просмотра оценок вход не нужен
-                      </strong>{' '}
-                      — все данные загружаются автоматически. Вход через Google
-                      нужен только владельцу или редактору этой таблицы.
-                    </div>
-                    <GoogleSignInButton
-                      onClick={onLogin}
-                      disabled={isLoggingIn}
-                      label={isLoggingIn ? 'Вход...' : 'Войти через Google'}
+                  {!isTeacherMode && (
+                    <button
+                      type="button"
+                      onClick={() => setShowTeacherPanel((v) => !v)}
+                      className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold text-[#475569] dark:text-slate-300 bg-[#F8FBFE] dark:bg-slate-800 border border-[#CBD8E6] dark:border-slate-700 rounded-xl hover:text-[#112A56] whitespace-nowrap shrink-0 cursor-pointer"
+                    >
+                      <Lock className="w-3.5 h-3.5" />
+                      Вход для учителя (ставить оценки)
+                    </button>
+                  )}
+                </div>
+
+                {showUrlEditor && (
+                  <form
+                    onSubmit={handleApplyUrl}
+                    className="pt-3 border-t border-[#E2E8F0] dark:border-slate-800 flex flex-col sm:flex-row gap-2.5"
+                  >
+                    <input
+                      type="text"
+                      value={spreadsheetInput}
+                      onChange={(e) => setSpreadsheetInput(e.target.value)}
+                      placeholder="Вставьте ссылку на Google Таблицу или её ID"
+                      className="flex-1 px-3.5 py-2 text-xs sm:text-sm text-[#112A56] dark:text-white bg-[#FFFDF8] dark:bg-slate-800 border border-[#CBD8E6] dark:border-slate-700 rounded-xl focus:outline-none focus:border-[#1D4ED8]"
                     />
-                  </div>
-
-                  {authNotice && (
-                    <div className="p-3 rounded-xl bg-[#FEF2F2] border border-[#FCA5A5] text-[#991B1B] text-xs">
-                      {authNotice}
-                    </div>
-                  )}
-
-                  <div>
                     <button
-                      type="button"
-                      onClick={() => setShowAuthHelp((v) => !v)}
-                      className="inline-flex items-center gap-1.5 text-xs font-bold text-[#0891D1] hover:underline cursor-pointer"
+                      type="submit"
+                      className="px-4 py-2 text-xs font-semibold bg-[#1D4ED8] dark:bg-[#FFD43B] text-white dark:text-[#112A56] rounded-xl hover:opacity-90 whitespace-nowrap shrink-0 cursor-pointer"
                     >
-                      <HelpCircle className="w-3.5 h-3.5" />
-                      Если Google показывает «Доступ заблокирован»
-                      {showAuthHelp ? (
-                        <ChevronUp className="w-3.5 h-3.5" />
-                      ) : (
-                        <ChevronDown className="w-3.5 h-3.5" />
-                      )}
+                      Подключить таблицу
                     </button>
-                    {showAuthHelp && (
-                      <div className="mt-2.5 p-3.5 rounded-xl bg-white dark:bg-slate-900 border border-[#DCE8F5] dark:border-slate-700 text-xs text-[#334E7B] dark:text-slate-300 space-y-1.5 leading-relaxed">
-                        <p>
-                          1. Откройте{' '}
-                          <a
-                            href="https://console.cloud.google.com/auth/audience?project=gen-lang-client-0249811505"
-                            target="_blank"
-                            rel="noopener noreferrer"
-                            className="font-bold text-[#0891D1] underline"
-                          >
-                            Google Cloud Console (Аудитория)
-                          </a>{' '}
-                          → в разделе <strong>Test users</strong> добавьте аккаунт
-                          редактора или нажмите <strong>Publish app</strong>.
-                        </p>
-                        <p>
-                          2. Если появляется экран «Google не подтвердил это
-                          приложение», нажмите{' '}
-                          <strong>Дополнительные настройки (Advanced)</strong> →{' '}
-                          <strong>Перейти на страницу...</strong>.
-                        </p>
+                    {activeSpreadsheetId !== DEFAULT_SPREADSHEET_ID && (
+                      <button
+                        type="button"
+                        onClick={handleResetSheetUrl}
+                        className="px-3.5 py-2 text-xs font-semibold text-[#1D4ED8] dark:text-sky-300 bg-[#E5F4FC] dark:bg-slate-800 border border-[#93C5FD] dark:border-slate-700 rounded-xl hover:opacity-90 whitespace-nowrap shrink-0 cursor-pointer"
+                      >
+                        Таблица 5М по умолчанию
+                      </button>
+                    )}
+                  </form>
+                )}
+
+                {showTeacherPanel && !isTeacherMode && (
+                  <div className="p-4 rounded-2xl bg-[#F8FBFE] dark:bg-slate-800/70 border border-[#DCE8F5] dark:border-slate-700 space-y-3">
+                    <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+                      <div className="text-xs text-[#334E7B] dark:text-slate-300 leading-relaxed">
+                        <strong className="text-[#112A56] dark:text-white">
+                          Для просмотра оценок вход не нужен
+                        </strong>{' '}
+                        — все данные загружаются автоматически. Вход через Google
+                        нужен только владельцу или редактору этой таблицы.
+                      </div>
+                      <GoogleSignInButton
+                        onClick={onLogin}
+                        disabled={isLoggingIn}
+                        label={isLoggingIn ? 'Вход...' : 'Войти через Google'}
+                      />
+                    </div>
+
+                    {authNotice && (
+                      <div className="p-3 rounded-xl bg-[#FEF2F2] border border-[#FCA5A5] text-[#991B1B] text-xs">
+                        {authNotice}
                       </div>
                     )}
+
+                    <div>
+                      <button
+                        type="button"
+                        onClick={() => setShowAuthHelp((v) => !v)}
+                        className="inline-flex items-center gap-1.5 text-xs font-bold text-[#0891D1] hover:underline cursor-pointer"
+                      >
+                        <HelpCircle className="w-3.5 h-3.5" />
+                        Если Google показывает «Доступ заблокирован»
+                        {showAuthHelp ? (
+                          <ChevronUp className="w-3.5 h-3.5" />
+                        ) : (
+                          <ChevronDown className="w-3.5 h-3.5" />
+                        )}
+                      </button>
+                      {showAuthHelp && (
+                        <div className="mt-2.5 p-3.5 rounded-xl bg-white dark:bg-slate-900 border border-[#DCE8F5] dark:border-slate-700 text-xs text-[#334E7B] dark:text-slate-300 space-y-1.5 leading-relaxed">
+                          <p>
+                            1. Откройте{' '}
+                            <a
+                              href="https://console.cloud.google.com/auth/audience?project=gen-lang-client-0249811505"
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="font-bold text-[#0891D1] underline"
+                            >
+                              Google Cloud Console (Аудитория)
+                            </a>{' '}
+                            → в разделе <strong>Test users</strong> добавьте аккаунт
+                            редактора или нажмите <strong>Publish app</strong>.
+                          </p>
+                          <p>
+                            2. Если появляется экран «Google не подтвердил это
+                            приложение», нажмите{' '}
+                            <strong>Дополнительные настройки (Advanced)</strong> →{' '}
+                            <strong>Перейти на страницу...</strong>.
+                          </p>
+                        </div>
+                      )}
+                    </div>
                   </div>
-                </div>
-              )}
+                )}
+              </div>
             </motion.div>
           )}
         </AnimatePresence>
@@ -2140,21 +2210,21 @@ export const GradebookView: React.FC<GradebookViewProps> = ({
                       </div>
                       <div className="text-xs text-[#475569] dark:text-slate-400">
                         {isFinalTableMode
-                          ? 'Выберите себя — все предметы соберутся в удобные карточки'
-                          : 'Выберите себя — сразу видны оценки с датами и расчёт балла'}
+                          ? 'Выберите своё имя — сразу появятся все ваши оценки по предметам'
+                          : 'Выберите своё имя в списке — сразу покажем оценки, даты и сколько «5» нужно'}
                       </div>
                     </div>
                   </div>
 
-                  <div className="flex items-center gap-2">
+                  <div className="flex items-center gap-2 w-full md:w-auto min-w-0">
                     <UserCheck className="w-4 h-4 text-[#0891D1] shrink-0" />
                     <select
                       value={myStudentName}
                       onChange={(e) => handleSelectMyName(e.target.value)}
-                      className="px-3.5 py-2 text-xs sm:text-sm font-semibold text-[#112A56] dark:text-white bg-[#F8FBFE] dark:bg-slate-800 border border-[#CBD8E6] dark:border-slate-700 rounded-xl focus:outline-none focus:border-[#112A56] cursor-pointer min-w-[220px]"
+                      className="flex-1 md:flex-none w-full md:w-auto md:min-w-[220px] max-w-full px-3.5 py-2 text-xs sm:text-sm font-semibold text-[#112A56] dark:text-white bg-[#F8FBFE] dark:bg-slate-800 border border-[#CBD8E6] dark:border-slate-700 rounded-xl focus:outline-none focus:border-[#112A56] cursor-pointer"
                       aria-label="Выберите ученика"
                     >
-                      <option value="">Я — ученик... (выберите имя)</option>
+                      <option value="">Выберите своё имя...</option>
                       {studentNamesList.map((s) => (
                         <option key={s.rowIdx} value={s.name}>
                           {s.name}
@@ -2165,8 +2235,8 @@ export const GradebookView: React.FC<GradebookViewProps> = ({
                       <button
                         type="button"
                         onClick={() => handleSelectMyName('')}
-                        className="p-2 rounded-xl text-[#64748B] hover:text-[#EF4444] cursor-pointer"
-                        title="Сбросить выбор ученика"
+                        className="p-2 rounded-xl text-[#64748B] hover:text-[#EF4444] cursor-pointer shrink-0"
+                        title="Выбрать другого ученика"
                         aria-label="Сбросить выбор"
                       >
                         <X className="w-4 h-4" />
@@ -2267,7 +2337,7 @@ export const GradebookView: React.FC<GradebookViewProps> = ({
                               }`}
                             >
                               <CalendarDays className="w-3.5 h-3.5" />
-                              Даты
+                              Показывать даты
                             </button>
                           )}
 
@@ -2281,7 +2351,17 @@ export const GradebookView: React.FC<GradebookViewProps> = ({
                             }`}
                           >
                             <Calculator className="w-3.5 h-3.5" />
-                            Калькулятор
+                            Что если получу...
+                          </button>
+
+                          <button
+                            type="button"
+                            onClick={handleOpenReportCardFromSubjects}
+                            disabled={isLoadingRating}
+                            className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-bold bg-[#FFE135] border-2 border-[#0E2954] text-[#0E2954] rounded-xl hover:brightness-95 disabled:opacity-50 cursor-pointer"
+                          >
+                            <FileImage className="w-3.5 h-3.5" />
+                            {isLoadingRating ? 'Готовим...' : 'Карточка-отчёт (iPad)'}
                           </button>
 
                           <motion.button
@@ -2294,7 +2374,7 @@ export const GradebookView: React.FC<GradebookViewProps> = ({
                             className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-bold bg-[#112A56] dark:bg-[#FFD43B] text-white dark:text-[#112A56] rounded-xl cursor-pointer"
                           >
                             <Sparkles className="w-3.5 h-3.5" />
-                            Подробный табель
+                            Все оценки подробно
                           </motion.button>
                         </div>
                       </div>
@@ -2472,6 +2552,14 @@ export const GradebookView: React.FC<GradebookViewProps> = ({
                             ))}
                           </div>
                         )
+                      )}
+
+                      {myMultiSubjectRecords.length > 0 && (
+                        <NotebookAchievements
+                          achievements={myAchievements}
+                          compact
+                          enableAnimations={enableAnimations}
+                        />
                       )}
                     </motion.div>
                   )}
@@ -2715,13 +2803,13 @@ export const GradebookView: React.FC<GradebookViewProps> = ({
                 </select>
               </div>
 
-              <div className="inline-flex items-center gap-1 p-1 bg-[#F1F5F9] dark:bg-slate-800 rounded-xl">
+              <div className="flex flex-wrap items-center gap-1 p-1 bg-[#F1F5F9] dark:bg-slate-800 rounded-xl max-w-full">
                 {(
                   [
                     { id: 'all', label: 'Все' },
-                    { id: 'honor', label: '≥ 4.5' },
-                    { id: 'good', label: '3.5–4.49' },
-                    { id: 'attention', label: '< 3.5' },
+                    { id: 'honor', label: 'На «5» (≥ 4.5)' },
+                    { id: 'good', label: 'На «4» (3.5–4.4)' },
+                    { id: 'attention', label: 'Подтянуть (< 3.5)' },
                   ] as { id: GpaFilter; label: string }[]
                 ).map((f) => (
                   <button
@@ -2743,10 +2831,10 @@ export const GradebookView: React.FC<GradebookViewProps> = ({
             <div className="flex flex-wrap items-center gap-2">
               {/* Column content filter in regular subject table */}
               {!isFinalTableMode && tableDisplayMode === 'table' && (
-                <div className="inline-flex items-center gap-1 p-1 bg-[#F1F5F9] dark:bg-slate-800 rounded-xl">
+                <div className="flex flex-wrap items-center gap-1 p-1 bg-[#F1F5F9] dark:bg-slate-800 rounded-xl max-w-full">
                   {(
                     [
-                      { id: 'all', label: 'Все столбцы' },
+                      { id: 'all', label: 'Всё вместе' },
                       { id: 'grades', label: 'Только оценки' },
                       { id: 'hw', label: 'Только ДЗ' },
                     ] as { id: ColumnFilterMode; label: string }[]
@@ -2777,10 +2865,10 @@ export const GradebookView: React.FC<GradebookViewProps> = ({
                       ? 'bg-[#FFF4C2] border-[#F59E0B] text-[#112A56]'
                       : 'bg-white dark:bg-slate-900 border-[#CBD8E6] dark:border-slate-700 text-[#475569] dark:text-slate-300'
                   }`}
-                  title="Закрепить вашу строку в самом верху списка"
+                  title="Показывать меня самым первым в таблице"
                 >
                   <UserCheck className="w-3.5 h-3.5" />
-                  Я сверху
+                  Я вверху списка
                 </button>
               )}
 
@@ -3507,16 +3595,15 @@ export const GradebookView: React.FC<GradebookViewProps> = ({
           </PosterFrame>
 
           {/* Legend */}
-          <div className="flex flex-wrap items-center gap-3 text-xs text-[#475569] dark:text-slate-400 px-1">
+          <div className="flex flex-wrap items-center gap-2.5 text-xs text-[#475569] dark:text-slate-400 px-1">
             <span>
               {isTeacherMode
                 ? 'Нажмите на ячейку, чтобы поставить или изменить оценку · Нажмите на иконку графика для карточки.'
-                : 'Нажмите на имя ученика или оценку, чтобы открыть подробную карточку успеваемости.'}
+                : 'Подсказка: нажмите на любое имя или оценку, чтобы посмотреть подробный табель ученика.'}
             </span>
             <span aria-hidden="true">·</span>
             <span>
-              ✅ — ДЗ выполнено · ❌ — ДЗ не выполнено · Н — отсутствие · Ч —
-              четверть
+              Обозначения: ✅ — ДЗ сделано · ❌ — ДЗ не сделано · Н — не был на уроке · Ч — четверть
             </span>
           </div>
         </>
@@ -3679,7 +3766,7 @@ export const GradebookView: React.FC<GradebookViewProps> = ({
 
               {/* Entry filter inside modal */}
               {!isFinalTableMode && (
-                <div className="mt-3 inline-flex items-center gap-1 p-1 bg-[#F1F5F9] dark:bg-slate-800 rounded-xl">
+                <div className="mt-3 flex flex-wrap items-center gap-1 p-1 bg-[#F1F5F9] dark:bg-slate-800 rounded-xl max-w-full">
                   {(
                     [
                       { id: 'all', label: 'Все' },
@@ -4079,6 +4166,21 @@ export const GradebookView: React.FC<GradebookViewProps> = ({
           </div>
         </div>
       )}
+
+      <ReportCardModal
+        isOpen={showReportModal}
+        onClose={() => setShowReportModal(false)}
+        studentName={myStudentName}
+        quarterLabel={
+          isFinalTableMode
+            ? FINAL_QUARTER_META.find((q) => q.key === finalQuarter)?.label ||
+              'Итоговые'
+            : activeSection.label || 'Текущая четверть'
+        }
+        records={myMultiSubjectRecords}
+        frameColorHex={frameColorHex}
+        enableAnimations={enableAnimations}
+      />
     </div>
   );
 };

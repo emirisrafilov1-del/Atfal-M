@@ -73,6 +73,53 @@ async function startServer() {
   const app = express();
   app.use(express.json());
 
+  app.get('/api/sheet', async (req, res) => {
+    const target = String(req.query.url || '').trim();
+    if (!target) {
+      res.status(400).json({ error: 'Не указан параметр url.' });
+      return;
+    }
+
+    let parsedTarget: URL;
+    try {
+      parsedTarget = new URL(target);
+    } catch {
+      res.status(400).json({ error: 'Некорректный адрес запроса.' });
+      return;
+    }
+
+    const allowedHosts = new Set([
+      'docs.google.com',
+      'google.com',
+      'www.google.com',
+    ]);
+    if (
+      parsedTarget.protocol !== 'https:' ||
+      !allowedHosts.has(parsedTarget.hostname.toLowerCase())
+    ) {
+      res.status(403).json({ error: 'Разрешены только адреса Google.' });
+      return;
+    }
+
+    try {
+      const upstream = await fetch(parsedTarget.toString(), {
+        redirect: 'follow',
+        headers: {
+          'User-Agent': 'Mozilla/5.0 (compatible; AtfalSchoolViewer/1.0)',
+        },
+      });
+      const contentType =
+        upstream.headers.get('content-type') || 'text/plain; charset=utf-8';
+      const buffer = Buffer.from(await upstream.arrayBuffer());
+      res.status(upstream.status);
+      res.setHeader('Content-Type', contentType);
+      res.setHeader('Cache-Control', 'no-store');
+      res.send(buffer);
+    } catch {
+      res.status(502).json({ error: 'Ошибка прокси при обращении к Google.' });
+    }
+  });
+
   // Public read-only Google Sheets proxy (no OAuth required for link-shared sheets)
   app.get('/api/public-sheet/meta', async (req, res) => {
     const spreadsheetId = String(req.query.spreadsheetId || '').trim();

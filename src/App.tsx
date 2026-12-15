@@ -6,9 +6,15 @@ import {
   CalendarDays,
   NotebookPen,
   SlidersHorizontal,
+  Trophy,
 } from 'lucide-react';
 import { GradebookView } from './components/GradebookView';
 import { HomeworkView } from './components/HomeworkView';
+import { LeaderboardPage } from './components/LeaderboardPage';
+import {
+  OfflineIndicator,
+  PWAInstallBanner,
+} from './components/PWAInstallBanner';
 import { ScheduleView } from './components/ScheduleView';
 import { SchoolBackdrop } from './components/SchoolBackdrop';
 import { SettingsView } from './components/SettingsView';
@@ -31,7 +37,7 @@ import {
   logout,
 } from './services/googleSheets';
 
-type AppTab = 'schedule' | 'homework' | 'gradebook' | 'settings';
+type AppTab = 'schedule' | 'homework' | 'gradebook' | 'leaderboard' | 'settings';
 
 const SETTINGS_STORAGE_KEY = 'atfal_5m_settings_v1';
 const DEFAULT_LINKS_STORAGE_KEY = 'atfal_5m_default_links_v1';
@@ -142,7 +148,7 @@ export default function App() {
     return () => window.clearInterval(id);
   }, []);
 
-  // Sync dark mode class on <html>
+  // Sync dark mode class and immediate canvas background on <html> and <body>
   useEffect(() => {
     const root = document.documentElement;
     if (activeTheme.isDark) {
@@ -150,7 +156,9 @@ export default function App() {
     } else {
       root.classList.remove('dark');
     }
-  }, [activeTheme.isDark]);
+    root.style.backgroundColor = activeTheme.canvasBg;
+    document.body.style.backgroundColor = activeTheme.canvasBg;
+  }, [activeTheme.isDark, activeTheme.canvasBg]);
 
   useEffect(() => {
     const unsubscribe = initAuth(
@@ -204,6 +212,21 @@ export default function App() {
       };
       try {
         localStorage.setItem(SETTINGS_STORAGE_KEY, JSON.stringify(next));
+        if (
+          'defaultMeetingUrl' in patch ||
+          'subjectLinks' in patch ||
+          'customLinks' in patch
+        ) {
+          const linksPayload: SavedDefaultLinks = {
+            defaultMeetingUrl: next.defaultMeetingUrl,
+            subjectLinks: next.subjectLinks,
+            customLinks: next.customLinks || [],
+          };
+          localStorage.setItem(
+            DEFAULT_LINKS_STORAGE_KEY,
+            JSON.stringify(linksPayload)
+          );
+        }
       } catch {
         // Ignore storage errors
       }
@@ -212,17 +235,23 @@ export default function App() {
   }, []);
 
   const handleSaveLinksAsDefault = useCallback(() => {
-    try {
-      const payload: SavedDefaultLinks = {
-        defaultMeetingUrl: settings.defaultMeetingUrl,
-        subjectLinks: settings.subjectLinks,
-        customLinks: settings.customLinks || [],
-      };
-      localStorage.setItem(DEFAULT_LINKS_STORAGE_KEY, JSON.stringify(payload));
-    } catch {
-      // Ignore storage errors
-    }
-  }, [settings.defaultMeetingUrl, settings.subjectLinks, settings.customLinks]);
+    setSettings((latest) => {
+      try {
+        const payload: SavedDefaultLinks = {
+          defaultMeetingUrl: latest.defaultMeetingUrl,
+          subjectLinks: latest.subjectLinks,
+          customLinks: latest.customLinks || [],
+        };
+        localStorage.setItem(
+          DEFAULT_LINKS_STORAGE_KEY,
+          JSON.stringify(payload)
+        );
+      } catch {
+        // Ignore storage errors
+      }
+      return latest;
+    });
+  }, []);
 
   const handleUpdateChecklist = useCallback(
     (items: DailyHabitItem[]) => {
@@ -364,6 +393,11 @@ export default function App() {
     window.scrollTo({ top: 0, behavior: 'smooth' });
   }, []);
 
+  const handleOpenLeaderboard = useCallback(() => {
+    setActiveTab('leaderboard');
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  }, []);
+
   const handleHeaderPrimaryAction = () => {
     if (activeTab === 'gradebook') {
       setActiveTab('schedule');
@@ -393,7 +427,7 @@ export default function App() {
   }, []);
 
   return (
-    <div className="min-h-screen relative flex flex-col text-[#0E2954] dark:text-slate-100">
+    <div className="min-h-screen relative flex flex-col overflow-x-hidden text-[#0E2954] dark:text-slate-100">
       <SchoolBackdrop
         theme={activeTheme}
         showDecorations={settings.showDecorations}
@@ -447,6 +481,7 @@ export default function App() {
                       : 'Дневник ДЗ',
                 },
                 { id: 'gradebook', label: 'Журнал' },
+                { id: 'leaderboard', label: 'Топ класса' },
                 { id: 'settings', label: 'Настройки' },
               ] as const
             ).map((navItem) => {
@@ -501,6 +536,7 @@ export default function App() {
         id="top"
         className="relative z-10 flex-1 max-w-6xl w-full mx-auto px-4 sm:px-6 py-6 sm:py-8"
       >
+        <PWAInstallBanner />
         {authNotice && activeTab !== 'gradebook' && (
           <div className="mb-6 p-3.5 rounded-2xl bg-[#FEF2F2] border border-[#FCA5A5] text-[#991B1B] text-sm flex items-center justify-between gap-3">
             <span>{authNotice}</span>
@@ -514,96 +550,100 @@ export default function App() {
           </div>
         )}
 
-        <AnimatePresence mode="wait">
-          <motion.div
-            key={activeTab}
-            initial={
-              shouldAnimate
-                ? isPlayful
-                  ? { opacity: 0, y: 14, scale: 0.985 }
-                  : { opacity: 0, y: 8 }
-                : false
-            }
-            animate={{ opacity: 1, y: 0, scale: 1 }}
-            exit={
-              shouldAnimate
-                ? isPlayful
-                  ? { opacity: 0, y: -10, scale: 0.99 }
-                  : { opacity: 0, y: -6 }
-                : undefined
-            }
-            transition={{ duration: isPlayful ? 0.24 : 0.16 }}
-          >
-            {activeTab === 'schedule' && (
-              <ScheduleView
-                schedule={schedule}
-                settings={settings}
-                frameColorHex={activeTheme.frameOuterHex}
-                homework={homework}
-                onOpenGradebookForSubject={handleOpenGradebookForSubject}
-                onQuickAddHomework={handleQuickAddHomework}
-                onOpenHomeworkTab={() => setActiveTab('homework')}
-                onUpdateChecklist={handleUpdateChecklist}
-                onUpdateSubjectLink={(subjectName, url) =>
-                  handleUpdateSettings({
-                    subjectLinks: {
-                      ...settings.subjectLinks,
-                      [subjectName]: url,
-                    },
-                  })
-                }
-              />
-            )}
+        <motion.div
+          key={activeTab}
+          initial={
+            shouldAnimate
+              ? isPlayful
+                ? { opacity: 0, y: 12, scale: 0.99 }
+                : { opacity: 0, y: 6 }
+              : false
+          }
+          animate={{ opacity: 1, y: 0, scale: 1 }}
+          transition={{ duration: isPlayful ? 0.22 : 0.14 }}
+        >
+          {activeTab === 'schedule' && (
+            <ScheduleView
+              schedule={schedule}
+              settings={settings}
+              frameColorHex={activeTheme.frameOuterHex}
+              homework={homework}
+              onOpenGradebookForSubject={handleOpenGradebookForSubject}
+              onOpenLeaderboard={handleOpenLeaderboard}
+              onQuickAddHomework={handleQuickAddHomework}
+              onOpenHomeworkTab={() => setActiveTab('homework')}
+              onUpdateChecklist={handleUpdateChecklist}
+              onUpdateSubjectLink={(subjectName, url) =>
+                handleUpdateSettings({
+                  subjectLinks: {
+                    ...settings.subjectLinks,
+                    [subjectName]: url,
+                  },
+                })
+              }
+            />
+          )}
 
-            {activeTab === 'homework' && (
-              <HomeworkView
-                homework={homework}
-                onAddHomework={handleAddHomework}
-                onEditHomework={handleEditHomework}
-                onToggleHomework={handleToggleHomework}
-                onDeleteHomework={handleDeleteHomework}
-                onClearCompletedHomework={handleClearCompletedHomework}
-                availableSubjects={availableSubjects}
-                enableAnimations={settings.enableAnimations}
-                animationIntensity={effectiveIntensity}
-                borderStyle={settings.borderStyle}
-                defaultTimerMins={settings.pomodoroWorkMins || 25}
-                enableSound={settings.enableSound}
-                subjectColors={settings.subjectColors}
-                frameColorHex={activeTheme.frameOuterHex}
-              />
-            )}
+          {activeTab === 'homework' && (
+            <HomeworkView
+              homework={homework}
+              onAddHomework={handleAddHomework}
+              onEditHomework={handleEditHomework}
+              onToggleHomework={handleToggleHomework}
+              onDeleteHomework={handleDeleteHomework}
+              onClearCompletedHomework={handleClearCompletedHomework}
+              availableSubjects={availableSubjects}
+              enableAnimations={settings.enableAnimations}
+              animationIntensity={effectiveIntensity}
+              borderStyle={settings.borderStyle}
+              defaultTimerMins={settings.pomodoroWorkMins || 25}
+              enableSound={settings.enableSound}
+              subjectColors={settings.subjectColors}
+              frameColorHex={activeTheme.frameOuterHex}
+            />
+          )}
 
-            {activeTab === 'gradebook' && (
-              <GradebookView
-                user={user}
-                hasToken={hasToken}
-                isLoggingIn={isLoggingIn}
-                onLogin={handleLogin}
-                onLogout={handleLogout}
-                onAuthExpired={handleAuthExpired}
-                authNotice={authNotice}
-                subjectHint={subjectHint}
-                onClearSubjectHint={() => setSubjectHint(null)}
-                frameColorHex={activeTheme.frameOuterHex}
-                enableAnimations={settings.enableAnimations}
-                animationIntensity={effectiveIntensity}
-                borderStyle={settings.borderStyle}
-              />
-            )}
+          {activeTab === 'gradebook' && (
+            <GradebookView
+              user={user}
+              hasToken={hasToken}
+              isLoggingIn={isLoggingIn}
+              onLogin={handleLogin}
+              onLogout={handleLogout}
+              onAuthExpired={handleAuthExpired}
+              authNotice={authNotice}
+              subjectHint={subjectHint}
+              onClearSubjectHint={() => setSubjectHint(null)}
+              onOpenLeaderboard={handleOpenLeaderboard}
+              frameColorHex={activeTheme.frameOuterHex}
+              enableAnimations={settings.enableAnimations}
+              animationIntensity={effectiveIntensity}
+              borderStyle={settings.borderStyle}
+            />
+          )}
 
-            {activeTab === 'settings' && (
-              <SettingsView
-                settings={settings}
-                onUpdateSettings={handleUpdateSettings}
-                onResetAll={handleResetAll}
-                onExportBackup={handleExportBackup}
-                onImportBackup={handleImportBackup}
-                onSaveLinksAsDefault={handleSaveLinksAsDefault}
-              />
-            )}
-          </motion.div>
-        </AnimatePresence>
+          {activeTab === 'leaderboard' && (
+            <LeaderboardPage
+              hasToken={hasToken}
+              frameColorHex={activeTheme.frameOuterHex}
+              enableAnimations={settings.enableAnimations}
+              animationIntensity={effectiveIntensity}
+              borderStyle={settings.borderStyle}
+            />
+          )}
+
+          {activeTab === 'settings' && (
+            <SettingsView
+              settings={settings}
+              onUpdateSettings={handleUpdateSettings}
+              onResetAll={handleResetAll}
+              onExportBackup={handleExportBackup}
+              onImportBackup={handleImportBackup}
+              onSaveLinksAsDefault={handleSaveLinksAsDefault}
+              onNavigateTab={(tab) => handleSelectTab(tab)}
+            />
+          )}
+        </motion.div>
       </main>
 
       {/* Clean Footer with safe bottom spacing above mobile dock */}
@@ -627,7 +667,7 @@ export default function App() {
           className="pointer-events-auto w-full max-w-md p-1 rounded-[1.4rem] border-[2.5px] border-[#1D4ED8] dark:border-slate-600 shadow-[0_10px_28px_rgba(14,41,84,0.22)]"
           style={{ backgroundColor: activeTheme.frameOuterHex }}
         >
-          <div className="grid grid-cols-4 gap-1 p-1 rounded-[1.1rem] bg-[#FFFDF5]/95 dark:bg-slate-900/95 border-2 border-[#0E2954]/85 dark:border-slate-700 backdrop-blur-md">
+          <div className="grid grid-cols-5 gap-1 p-1 rounded-[1.1rem] bg-[#FFFDF5]/95 dark:bg-slate-900/95 border-2 border-[#0E2954]/85 dark:border-slate-700 backdrop-blur-md">
             {(
               [
                 {
@@ -637,7 +677,7 @@ export default function App() {
                 },
                 {
                   id: 'homework' as const,
-                  label: 'Дневник ДЗ',
+                  label: 'ДЗ',
                   Icon: NotebookPen,
                   badge: activeHomeworkCount,
                 },
@@ -645,6 +685,11 @@ export default function App() {
                   id: 'gradebook' as const,
                   label: 'Журнал',
                   Icon: BookOpen,
+                },
+                {
+                  id: 'leaderboard' as const,
+                  label: 'Топ',
+                  Icon: Trophy,
                 },
                 {
                   id: 'settings' as const,
@@ -694,6 +739,7 @@ export default function App() {
           </div>
         </div>
       </nav>
+      <OfflineIndicator />
     </div>
   );
 }

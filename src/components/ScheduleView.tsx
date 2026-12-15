@@ -1,18 +1,28 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
 import {
+  AlertTriangle,
+  ArrowRight,
   BookOpen,
   Calendar,
   Check,
+  CheckCircle2,
   Clock,
   Copy,
+  Crown,
+  EyeOff,
+  FileImage,
   ListChecks,
+  Medal,
   NotebookPen,
   Plus,
   Printer,
+  RefreshCw,
   RotateCcw,
   Sparkles,
   Trash2,
+  Trophy,
+  UserCheck,
   Video,
   X,
 } from 'lucide-react';
@@ -27,7 +37,25 @@ import {
   HomeworkItem,
   ScheduleGrid,
 } from '../data/schoolData';
+import { SheetTabInfo } from '../services/googleSheets';
+import {
+  clearSpreadsheetCache,
+  getOrFetchSpreadsheetMeta,
+  loadSavedSheetConfig,
+  loadSavedStudentName,
+  MY_NAME_SYNC_EVENT,
+  preloadSheetsInBatches,
+  saveStudentName,
+} from '../services/gradebookCache';
+import { filterClass5MSubjects, parseSheetLayout } from '../utils/gradebookParser';
+import {
+  buildStudentSubjectRecords,
+  computeAttentionSubjects,
+  computeClassLeaderboard,
+  maskStudentName,
+} from '../utils/studentAnalytics';
 import { PosterFrame, PosterHeroHeader } from './PosterHeader';
+import { ReportCardModal } from './ReportCardModal';
 
 interface ScheduleViewProps {
   schedule: ScheduleGrid;
@@ -35,6 +63,7 @@ interface ScheduleViewProps {
   frameColorHex: string;
   homework: HomeworkItem[];
   onOpenGradebookForSubject: (subjectName: string) => void;
+  onOpenLeaderboard?: () => void;
   onQuickAddHomework: (subjectName: string, title: string) => void;
   onOpenHomeworkTab: () => void;
   onUpdateSubjectLink: (subjectName: string, url: string) => void;
@@ -47,6 +76,7 @@ export const ScheduleView: React.FC<ScheduleViewProps> = ({
   frameColorHex,
   homework,
   onOpenGradebookForSubject,
+  onOpenLeaderboard,
   onQuickAddHomework,
   onOpenHomeworkTab,
   onUpdateSubjectLink,
@@ -71,7 +101,19 @@ export const ScheduleView: React.FC<ScheduleViewProps> = ({
   const [lessonLinkDraft, setLessonLinkDraft] = useState('');
   const [logoError, setLogoError] = useState(false);
   const [copiedNotice, setCopiedNotice] = useState(false);
+  const [linkSavedNotice, setLinkSavedNotice] = useState(false);
   const [newHabitText, setNewHabitText] = useState('');
+
+  // State for «Внимание на предметы» & quick iPad Report Card
+  const [myStudentName, setMyStudentName] = useState<string>(() =>
+    loadSavedStudentName()
+  );
+  const [subjectSheets, setSubjectSheets] = useState<SheetTabInfo[]>([]);
+  const [rowsBySheetId, setRowsBySheetId] = useState<Record<string, string[][]>>({});
+  const [isLoadingAttention, setIsLoadingAttention] = useState(false);
+  const [attentionError, setAttentionError] = useState<string | null>(null);
+  const [showReportModal, setShowReportModal] = useState(false);
+  const [hideLeaderboardSurnames, setHideLeaderboardSurnames] = useState(false);
 
   const [now, setNow] = useState(() => new Date());
   useEffect(() => {
@@ -139,6 +181,130 @@ export const ScheduleView: React.FC<ScheduleViewProps> = ({
     return map;
   }, [homework]);
 
+  useEffect(() => {
+    const onNameSync = (e: Event) => {
+      const detailName = (e as CustomEvent<{ name?: string }>).detail?.name;
+      setMyStudentName(detailName ?? loadSavedStudentName());
+    };
+    const onStorageSync = () => {
+      setMyStudentName(loadSavedStudentName());
+    };
+    window.addEventListener(MY_NAME_SYNC_EVENT, onNameSync);
+    window.addEventListener('storage', onStorageSync);
+    return () => {
+      window.removeEventListener(MY_NAME_SYNC_EVENT, onNameSync);
+      window.removeEventListener('storage', onStorageSync);
+    };
+  }, []);
+
+  const loadAttentionData = useCallback(async (forceRefresh = false) => {
+    const sheetConfig = loadSavedSheetConfig();
+    if (!sheetConfig.spreadsheetId) return;
+    setIsLoadingAttention(true);
+    setAttentionError(null);
+    try {
+      if (forceRefresh) {
+        clearSpreadsheetCache(sheetConfig.spreadsheetId);
+      }
+      const meta = await getOrFetchSpreadsheetMeta(sheetConfig.spreadsheetId, {
+        forceRefresh,
+      });
+      const validSheets = filterClass5MSubjects(meta.sheets);
+      setSubjectSheets(validSheets);
+
+      if (validSheets.length === 0) {
+        setIsLoadingAttention(false);
+        return;
+      }
+
+      const allMap = await preloadSheetsInBatches(
+        sheetConfig.spreadsheetId,
+        validSheets,
+        { forceRefresh, batchSize: 4 }
+      );
+      setRowsBySheetId(allMap);
+    } catch {
+      setAttentionError(
+        'Не удалось загрузить оценки из журнала. Проверьте интернет и нажмите «Обновить».'
+      );
+    } finally {
+      setIsLoadingAttention(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    loadAttentionData(false);
+  }, [loadAttentionData, myStudentName]);
+
+  const studentNamesForPicker = useMemo(() => {
+    for (const s of subjectSheets) {
+      const rows = rowsBySheetId[String(s.sheetId)];
+      if (!rows || rows.length === 0) continue;
+      const layout = parseSheetLayout(rows);
+      const sec =
+        [...layout.sections].reverse().find((x) => x.hasGrades) ||
+        layout.sections[0];
+      if (!sec) continue;
+      const headerRow = rows[sec.headerRowIdx] || [];
+      let nameCol = headerRow.findIndex((h) =>
+        /фио|ученик|имя|фамилия|student|name/i.test(h || '')
+      );
+      if (nameCol === -1) nameCol = headerRow[0]?.trim() === '№' ? 1 : 0;
+      const names: string[] = [];
+      const maxR = Math.min(sec.endRowIdx, rows.length - 1);
+      for (let r = sec.startRowIdx; r <= maxR; r++) {
+        const nm = (rows[r]?.[nameCol] || '').trim();
+        if (nm && !/^(итого|средний|всего)/i.test(nm)) {
+          names.push(nm);
+        }
+      }
+      if (names.length > 0) return names;
+    }
+    return [];
+  }, [subjectSheets, rowsBySheetId]);
+
+  const studentRecords = useMemo(() => {
+    if (!myStudentName || subjectSheets.length === 0) return [];
+    return buildStudentSubjectRecords(
+      subjectSheets,
+      rowsBySheetId,
+      myStudentName
+    );
+  }, [myStudentName, subjectSheets, rowsBySheetId]);
+
+  const attentionSubjects = useMemo(
+    () => computeAttentionSubjects(studentRecords),
+    [studentRecords]
+  );
+
+  const attentionQuarterLabel = useMemo(() => {
+    const found = studentRecords.find((r) => r.quarterLabel);
+    return found?.quarterLabel || 'Текущая четверть';
+  }, [studentRecords]);
+
+  const classLeaderboard = useMemo(() => {
+    if (subjectSheets.length === 0) return [];
+    return computeClassLeaderboard(subjectSheets, rowsBySheetId);
+  }, [subjectSheets, rowsBySheetId]);
+
+  const myLeaderboardRank = useMemo(() => {
+    if (!myStudentName || classLeaderboard.length === 0) return null;
+    const idx = classLeaderboard.findIndex(
+      (r) => r.name.toLowerCase() === myStudentName.toLowerCase()
+    );
+    if (idx === -1) return null;
+    return {
+      rank: idx + 1,
+      total: classLeaderboard.length,
+      row: classLeaderboard[idx],
+    };
+  }, [classLeaderboard, myStudentName]);
+
+  const handleSelectAttentionStudent = (name: string) => {
+    setMyStudentName(name);
+    saveStudentName(name);
+  };
+
   const handleCellClick = (
     _slotId: string,
     slotLabel: string,
@@ -149,6 +315,7 @@ export const ScheduleView: React.FC<ScheduleViewProps> = ({
     if (currentValue.trim()) {
       const subj = currentValue.trim();
       setQuickHwText('');
+      setLinkSavedNotice(false);
       setLessonLinkDraft(
         settings.subjectLinks[subj] || settings.defaultMeetingUrl || ''
       );
@@ -616,6 +783,11 @@ export const ScheduleView: React.FC<ScheduleViewProps> = ({
         </div>
       </div>
 
+      {/* Helpful hint for beginners */}
+      <p className="no-print text-xs text-[#475569] dark:text-slate-400 px-1 -mt-3">
+        Подсказка: нажмите на любой предмет в таблице — откроются ссылка на видеоурок, быстрая запись ДЗ и ваши оценки.
+      </p>
+
       {/* Main Timetable Grid (Double gold + royal-blue poster border) */}
       <motion.div
         initial={shouldAnimate ? { opacity: 0, y: 12 } : false}
@@ -775,6 +947,376 @@ export const ScheduleView: React.FC<ScheduleViewProps> = ({
           </div>
         </PosterFrame>
       </motion.div>
+
+      {/* Widget: «Внимание на предметы» (thresholds 3.50-3.65, 4.50-4.65 & uncompleted HW «Х») */}
+      <motion.section
+        initial={shouldAnimate ? { opacity: 0, y: 10 } : false}
+        animate={{ opacity: 1, y: 0 }}
+        transition={{ duration: 0.25, delay: 0.06 }}
+        className="no-print"
+      >
+        <PosterFrame
+          frameColorHex={frameColorHex}
+          borderStyle={settings.borderStyle}
+          innerClassName="p-5 sm:p-6 space-y-4"
+        >
+          <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-3">
+            <div className="flex items-start gap-3 min-w-0">
+              <div
+                className={`w-10 h-10 rounded-2xl border-2 flex items-center justify-center shrink-0 ${
+                  attentionSubjects.length > 0
+                    ? 'bg-[#FEF3C7] dark:bg-amber-950/60 border-[#D97706]/50 text-[#B45309] dark:text-amber-300'
+                    : 'bg-[#ECFDF5] dark:bg-emerald-950/60 border-[#2BB656]/50 text-[#15803D] dark:text-emerald-300'
+                }`}
+              >
+                {attentionSubjects.length > 0 ? (
+                  <AlertTriangle className="w-5 h-5" />
+                ) : (
+                  <CheckCircle2 className="w-5 h-5" />
+                )}
+              </div>
+              <div className="min-w-0">
+                <h2 className="font-display font-extrabold text-lg text-[#0E2954] dark:text-white flex flex-wrap items-center gap-2">
+                  <span>Внимание на предметы</span>
+                  {myStudentName && !isLoadingAttention && (
+                    <span
+                      className={`font-mono-tabular text-xs px-2.5 py-0.5 rounded-full border ${
+                        attentionSubjects.length > 0
+                          ? 'bg-[#FEF3C7] text-[#92400E] border-[#F59E0B]'
+                          : 'bg-[#DCFCE7] text-[#166534] border-[#2BB656]'
+                      }`}
+                    >
+                      {attentionSubjects.length > 0
+                        ? `Найдено: ${attentionSubjects.length}`
+                        : 'Всё в норме'}
+                    </span>
+                  )}
+                </h2>
+                <p className="text-xs text-[#475569] dark:text-slate-400">
+                  Показывает предметы со средним баллом рядом с порогом снижения (3.50–3.65 или 4.50–4.65) или с долгами по ДЗ («Х»).
+                </p>
+              </div>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2 shrink-0">
+              {studentNamesForPicker.length > 0 && (
+                <div className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl bg-[#F8FBFE] dark:bg-slate-800 border border-[#CBD8E6] dark:border-slate-700 max-w-full">
+                  <UserCheck className="w-3.5 h-3.5 text-[#1D4ED8] dark:text-sky-300 shrink-0" />
+                  <select
+                    value={myStudentName}
+                    onChange={(e) => handleSelectAttentionStudent(e.target.value)}
+                    aria-label="Выберите ученика для виджета внимания"
+                    className="text-xs font-semibold text-[#0E2954] dark:text-white bg-transparent focus:outline-none cursor-pointer max-w-[190px]"
+                  >
+                    <option value="">Выберите ученика...</option>
+                    {studentNamesForPicker.map((nm) => (
+                      <option key={nm} value={nm}>
+                        {nm}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              )}
+
+              {myStudentName && studentRecords.length > 0 && (
+                <button
+                  type="button"
+                  onClick={() => setShowReportModal(true)}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-bold bg-[#FFE135] border-2 border-[#0E2954] text-[#0E2954] rounded-xl hover:brightness-95 cursor-pointer whitespace-nowrap"
+                >
+                  <FileImage className="w-3.5 h-3.5" />
+                  Карточка-отчёт (iPad)
+                </button>
+              )}
+
+              <button
+                type="button"
+                onClick={() => loadAttentionData(true)}
+                disabled={isLoadingAttention}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-[#0E2954] dark:text-slate-200 bg-[#F8FBFE] dark:bg-slate-800 border border-[#CBD8E6] dark:border-slate-700 rounded-xl hover:bg-[#E5F6FE] disabled:opacity-50 cursor-pointer whitespace-nowrap"
+              >
+                <RefreshCw
+                  className={`w-3.5 h-3.5 ${isLoadingAttention ? 'animate-spin' : ''}`}
+                />
+                Обновить
+              </button>
+            </div>
+          </div>
+
+          {attentionError ? (
+            <div className="p-3.5 rounded-2xl bg-[#FEF2F2] border border-[#FCA5A5] text-xs text-[#991B1B]">
+              {attentionError}
+            </div>
+          ) : !myStudentName ? (
+            <div className="p-4 rounded-2xl bg-[#F8FBFE] dark:bg-slate-800/70 border border-[#DCE8F5] dark:border-slate-700 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+              <div className="text-xs sm:text-sm text-[#334E7B] dark:text-slate-300">
+                Выберите своё имя в выпадающем списке справа, чтобы автоматически проверить все 7 предметов класса 5М.
+              </div>
+              {studentNamesForPicker.length > 0 && (
+                <button
+                  type="button"
+                  onClick={() => onOpenGradebookForSubject('')}
+                  className="text-xs font-bold text-[#1D4ED8] dark:text-sky-300 underline cursor-pointer whitespace-nowrap shrink-0"
+                >
+                  Или открыть журнал
+                </button>
+              )}
+            </div>
+          ) : isLoadingAttention && studentRecords.length === 0 ? (
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div className="h-20 rounded-2xl bg-[#F1F5F9] dark:bg-slate-800 animate-pulse" />
+              <div className="h-20 rounded-2xl bg-[#F1F5F9] dark:bg-slate-800 animate-pulse" />
+            </div>
+          ) : attentionSubjects.length === 0 ? (
+            <div className="p-4 rounded-2xl bg-[#ECFDF5] dark:bg-emerald-950/30 border border-[#6EE7B7] dark:border-emerald-700/60 flex items-center gap-3 text-xs sm:text-sm text-[#047857] dark:text-emerald-300">
+              <Sparkles className="w-4 h-4 shrink-0" />
+              <span>
+                Отлично, {myStudentName}! По всем предметам 5М балл далеко от границ снижения (3.50–3.65 / 4.50–4.65), и нет долгов по ДЗ («Х»).
+              </span>
+            </div>
+          ) : (
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+              {attentionSubjects.map((item) => {
+                const style = getSubjectStyle(item.subject, settings.subjectColors);
+                return (
+                  <div
+                    key={item.subject}
+                    className={`p-3.5 rounded-2xl border-2 flex flex-col justify-between gap-2.5 ${
+                      item.severity === 'high'
+                        ? 'bg-[#FEF2F2]/80 dark:bg-red-950/25 border-[#FCA5A5] dark:border-red-700/60'
+                        : 'bg-[#FFFBEB] dark:bg-amber-950/25 border-[#FCD34D] dark:border-amber-700/60'
+                    }`}
+                  >
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="flex items-center gap-2 min-w-0">
+                        <span
+                          className="w-3 h-3 rounded-full shrink-0"
+                          style={{ backgroundColor: style.accentHex }}
+                        />
+                        <span className="font-display font-extrabold text-sm sm:text-base text-[#0E2954] dark:text-white truncate">
+                          {item.subject}
+                        </span>
+                      </div>
+
+                      <div className="flex items-center gap-1.5 shrink-0 font-mono-tabular text-xs font-bold">
+                        {item.average !== null && (
+                          <span
+                            className={`px-2 py-0.5 rounded-lg border ${
+                              item.nearFourThreshold
+                                ? 'bg-[#FEF3C7] text-[#92400E] border-[#F59E0B]'
+                                : item.nearFiveThreshold
+                                ? 'bg-[#E0F2FE] text-[#075985] border-[#0284C7]'
+                                : 'bg-white dark:bg-slate-800 text-[#0E2954] dark:text-slate-200 border-[#CBD8E6] dark:border-slate-700'
+                            }`}
+                          >
+                            {item.average.toFixed(2)}
+                          </span>
+                        )}
+                        {item.hwMissed > 0 && (
+                          <span className="px-2 py-0.5 rounded-lg bg-[#FEE2E2] text-[#991B1B] border border-[#FCA5A5]">
+                            ДЗ «Х»: {item.hwMissed}
+                          </span>
+                        )}
+                      </div>
+                    </div>
+
+                    <ul className="space-y-1 text-xs text-[#334E7B] dark:text-slate-300">
+                      {item.reasons.map((reason) => (
+                        <li key={reason} className="flex items-start gap-1.5">
+                          <span aria-hidden="true">•</span>
+                          <span>{reason}</span>
+                        </li>
+                      ))}
+                    </ul>
+
+                    <div className="pt-1 flex justify-end">
+                      <button
+                        type="button"
+                        onClick={() => onOpenGradebookForSubject(item.subject)}
+                        className="inline-flex items-center gap-1 px-3 py-1 text-xs font-bold rounded-xl bg-white dark:bg-slate-900 border border-[#CBD8E6] dark:border-slate-700 text-[#1D4ED8] dark:text-sky-300 hover:bg-[#E5F6FE] cursor-pointer"
+                      >
+                        <BookOpen className="w-3.5 h-3.5" />
+                        Открыть в журнале
+                      </button>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </PosterFrame>
+      </motion.section>
+
+      {/* Widget: «Таблица лидеров — Топ класса 5М» */}
+      <motion.section
+        initial={shouldAnimate ? { opacity: 0, y: 10 } : false}
+        animate={{ opacity: 1, y: 0 }}
+        transition={{ duration: 0.25, delay: 0.07 }}
+        className="no-print"
+      >
+        <PosterFrame
+          frameColorHex={frameColorHex}
+          borderStyle={settings.borderStyle}
+          innerClassName="p-5 sm:p-6 space-y-4"
+        >
+          <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-3">
+            <div className="flex items-start gap-3 min-w-0">
+              <div className="w-10 h-10 rounded-2xl bg-[#FFF4C2] dark:bg-amber-950/60 border-2 border-[#0E2954]/20 flex items-center justify-center shrink-0">
+                <Trophy className="w-5 h-5 text-[#B45309] dark:text-amber-300" />
+              </div>
+              <div className="min-w-0">
+                <h2 className="font-display font-extrabold text-lg text-[#0E2954] dark:text-white flex flex-wrap items-center gap-2">
+                  <span>Таблица лидеров — Топ класса 5М</span>
+                  {classLeaderboard.length > 0 && (
+                    <span className="text-xs font-mono-tabular font-semibold text-[#475569] dark:text-slate-400">
+                      · {classLeaderboard.length} уч.
+                    </span>
+                  )}
+                </h2>
+                <p className="text-xs text-[#475569] dark:text-slate-400">
+                  Лучшие ученики по среднему баллу и выполнению домашних заданий за четверть
+                </p>
+              </div>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2 shrink-0">
+              <button
+                type="button"
+                role="switch"
+                aria-checked={hideLeaderboardSurnames}
+                onClick={() => setHideLeaderboardSurnames((v) => !v)}
+                className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border text-xs font-bold transition-colors cursor-pointer whitespace-nowrap ${
+                  hideLeaderboardSurnames
+                    ? 'bg-[#E5F4FC] dark:bg-sky-950/60 border-[#0891D1] text-[#0891D1]'
+                    : 'bg-[#F8FBFE] dark:bg-slate-800 border-[#CBD8E6] dark:border-slate-700 text-[#334E7B] dark:text-slate-300'
+                }`}
+              >
+                <EyeOff className="w-3.5 h-3.5" />
+                <span>Скрыть фамилии</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() =>
+                  onOpenLeaderboard
+                    ? onOpenLeaderboard()
+                    : onOpenGradebookForSubject('')
+                }
+                className="inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-extrabold bg-[#FFE135] border-2 border-[#0E2954] text-[#0E2954] rounded-xl hover:brightness-95 cursor-pointer whitespace-nowrap"
+              >
+                <span>Весь топ класса</span>
+                <ArrowRight className="w-3.5 h-3.5" />
+              </button>
+            </div>
+          </div>
+
+          {isLoadingAttention && classLeaderboard.length === 0 ? (
+            <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+              <div className="h-24 rounded-2xl bg-[#F1F5F9] dark:bg-slate-800 animate-pulse" />
+              <div className="h-24 rounded-2xl bg-[#F1F5F9] dark:bg-slate-800 animate-pulse" />
+              <div className="h-24 rounded-2xl bg-[#F1F5F9] dark:bg-slate-800 animate-pulse" />
+            </div>
+          ) : classLeaderboard.length === 0 ? (
+            <div className="p-4 rounded-2xl bg-[#F8FBFE] dark:bg-slate-800/70 border border-[#DCE8F5] dark:border-slate-700 text-xs text-[#64748B]">
+              Загрузите оценки, нажав «Обновить», чтобы увидеть Топ-3 класса 5М.
+            </div>
+          ) : (
+            <>
+              <div className="grid grid-cols-1 md:grid-cols-3 gap-3 items-stretch">
+                {classLeaderboard.slice(0, 3).map((leader, idx) => {
+                  const isFirst = idx === 0;
+                  const isSecond = idx === 1;
+                  const isMe =
+                    Boolean(myStudentName) &&
+                    leader.name.toLowerCase() === myStudentName.toLowerCase();
+                  const displayName = hideLeaderboardSurnames
+                    ? maskStudentName(leader.name, idx, isMe)
+                    : isMe
+                    ? `${leader.name} (Вы)`
+                    : leader.name;
+                  const Icon = isFirst ? Crown : Medal;
+
+                  return (
+                    <div
+                      key={`top-home-${leader.name}`}
+                      className={`p-4 rounded-2xl border-2 flex flex-col justify-between gap-2.5 ${
+                        isFirst
+                          ? 'bg-gradient-to-b from-[#FFF7CC] to-[#FFFDF5] dark:from-amber-950/50 dark:to-slate-900 border-[#EAB308] dark:border-amber-500/70'
+                          : isSecond
+                          ? 'bg-[#F8FAFC] dark:bg-slate-800/80 border-[#94A3B8] dark:border-slate-600'
+                          : 'bg-[#FFF7ED] dark:bg-orange-950/30 border-[#FB923C]/65 dark:border-orange-700/60'
+                      } ${isMe ? 'ring-2 ring-[#1D4ED8]' : ''}`}
+                    >
+                      <div className="flex items-start justify-between gap-2">
+                        <div className="min-w-0">
+                          <div className="flex items-center gap-1.5 text-xs font-extrabold text-[#475569] dark:text-slate-300">
+                            <Icon
+                              className={`w-4 h-4 shrink-0 ${
+                                isFirst
+                                  ? 'text-[#D97706]'
+                                  : isSecond
+                                  ? 'text-[#64748B] dark:text-slate-300'
+                                  : 'text-[#C2410C] dark:text-orange-400'
+                              }`}
+                            />
+                            <span>{idx + 1} место</span>
+                          </div>
+                          <div className="mt-1 font-display font-black text-base text-[#0E2954] dark:text-white truncate">
+                            {displayName}
+                          </div>
+                        </div>
+                        <div className="text-right shrink-0">
+                          <div className="font-mono-tabular font-black text-xl text-[#0E2954] dark:text-white leading-none">
+                            {leader.avgGrade !== null
+                              ? leader.avgGrade.toFixed(2)
+                              : '—'}
+                          </div>
+                          <div className="text-[11px] text-[#64748B] dark:text-slate-400">
+                            ср. балл
+                          </div>
+                        </div>
+                      </div>
+
+                      <div className="pt-2 border-t border-[#0E2954]/10 dark:border-slate-700 flex items-center justify-between text-xs font-mono-tabular text-[#334E7B] dark:text-slate-300">
+                        <span>«5»: {leader.fivesCount}</span>
+                        <span>
+                          ДЗ:{' '}
+                          {leader.hwCompletionPct !== null
+                            ? `${leader.hwCompletionPct}%`
+                            : '—'}
+                        </span>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+
+              {myLeaderboardRank && (
+                <div className="px-4 py-2.5 rounded-2xl bg-[#F8FBFE] dark:bg-slate-800/70 border border-[#DCE8F5] dark:border-slate-700 flex flex-wrap items-center justify-between gap-2 text-xs">
+                  <span className="font-bold text-[#0E2954] dark:text-white">
+                    Ваше место в топе: #{myLeaderboardRank.rank} из{' '}
+                    {myLeaderboardRank.total} ({myLeaderboardRank.row.name})
+                  </span>
+                  <span className="font-mono-tabular text-[#475569] dark:text-slate-300">
+                    Ср. балл:{' '}
+                    <strong>
+                      {myLeaderboardRank.row.avgGrade !== null
+                        ? myLeaderboardRank.row.avgGrade.toFixed(2)
+                        : '—'}
+                    </strong>{' '}
+                    · ДЗ:{' '}
+                    <strong>
+                      {myLeaderboardRank.row.hwCompletionPct !== null
+                        ? `${myLeaderboardRank.row.hwCompletionPct}%`
+                        : '—'}
+                    </strong>
+                  </span>
+                </div>
+              )}
+            </>
+          )}
+        </PosterFrame>
+      </motion.section>
 
       {/* Daily Student Readiness Checklist ("Готовность к урокам 5М") */}
       {settings.showReadinessChecklist && (
@@ -1116,23 +1658,34 @@ export const ScheduleView: React.FC<ScheduleViewProps> = ({
                 </div>
 
                 <div className="mt-4 p-3.5 rounded-2xl bg-[#F8FBFE] dark:bg-slate-800 border border-[#DCE8F5] dark:border-slate-700 space-y-2.5">
-                  <label className="block text-xs font-semibold text-[#475569] dark:text-slate-300">
-                    Ссылка на онлайн-урок (Zoom / Google Meet / Телемост)
-                  </label>
+                  <div className="flex items-center justify-between gap-2">
+                    <label className="block text-xs font-bold text-[#0E2954] dark:text-slate-200">
+                      1. Ссылка на видеоурок (Zoom / Meet)
+                    </label>
+                    {linkSavedNotice && (
+                      <span className="text-[11px] font-bold text-[#166534] dark:text-emerald-400">
+                        Сохранено ✓
+                      </span>
+                    )}
+                  </div>
                   <div className="flex gap-2">
                     <input
                       type="url"
                       value={lessonLinkDraft}
                       onChange={(e) => setLessonLinkDraft(e.target.value)}
                       placeholder="https://meet.google.com/..."
-                      className="flex-1 px-3 py-2 text-xs text-[#0E2954] dark:text-white bg-white dark:bg-slate-900 border border-[#CBD8E6] dark:border-slate-700 rounded-xl focus:outline-none focus:border-[#1D4ED8]"
+                      className="flex-1 min-w-0 px-3 py-2 text-xs text-[#0E2954] dark:text-white bg-white dark:bg-slate-900 border border-[#CBD8E6] dark:border-slate-700 rounded-xl focus:outline-none focus:border-[#1D4ED8]"
                     />
                     <button
                       type="button"
-                      onClick={() =>
-                        onUpdateSubjectLink(focusedLesson.subject, lessonLinkDraft.trim())
-                      }
-                      className="px-3 py-2 text-xs font-bold bg-[#1D4ED8] dark:bg-[#FFD43B] text-white dark:text-[#0E2954] rounded-xl cursor-pointer whitespace-nowrap"
+                      onClick={() => {
+                        onUpdateSubjectLink(
+                          focusedLesson.subject,
+                          lessonLinkDraft.trim()
+                        );
+                        setLinkSavedNotice(true);
+                      }}
+                      className="px-3 py-2 text-xs font-bold bg-[#1D4ED8] dark:bg-[#FFD43B] text-white dark:text-[#0E2954] rounded-xl cursor-pointer whitespace-nowrap shrink-0"
                     >
                       Сохранить
                     </button>
@@ -1151,8 +1704,8 @@ export const ScheduleView: React.FC<ScheduleViewProps> = ({
                 </div>
 
                 <div className="mt-3 p-3.5 rounded-2xl bg-[#F8FBFE] dark:bg-slate-800 border border-[#DCE8F5] dark:border-slate-700">
-                  <label className="block text-xs font-semibold text-[#475569] dark:text-slate-300 mb-1.5">
-                    Быстро записать ДЗ по предмету «{focusedLesson.subject}»
+                  <label className="block text-xs font-bold text-[#0E2954] dark:text-slate-200 mb-1.5">
+                    2. Быстро записать ДЗ по предмету «{focusedLesson.subject}»
                   </label>
                   <div className="flex gap-2">
                     <input
@@ -1203,6 +1756,16 @@ export const ScheduleView: React.FC<ScheduleViewProps> = ({
           </motion.div>
         )}
       </AnimatePresence>
+
+      <ReportCardModal
+        isOpen={showReportModal}
+        onClose={() => setShowReportModal(false)}
+        studentName={myStudentName}
+        quarterLabel={attentionQuarterLabel}
+        records={studentRecords}
+        frameColorHex={frameColorHex}
+        enableAnimations={settings.enableAnimations}
+      />
     </div>
   );
 };

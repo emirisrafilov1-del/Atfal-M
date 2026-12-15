@@ -230,6 +230,7 @@ function parseCsv(csvText: string): string[][] {
 
   for (let i = 0; i < csvText.length; i++) {
     const ch = csvText[i];
+
     if (inQuotes) {
       if (ch === '"') {
         if (csvText[i + 1] === '"') {
@@ -241,69 +242,162 @@ function parseCsv(csvText: string): string[][] {
       } else {
         currentField += ch;
       }
-    } else if (ch === '"') {
-      inQuotes = true;
-    } else if (ch === ',') {
-      currentRow.push(currentField);
-      currentField = '';
-    } else if (ch === '\r' || ch === '\n') {
-      if (ch === '\r' && csvText[i + 1] === '\n') i++;
-      currentRow.push(currentField);
-      rows.push(currentRow);
-      currentRow = [];
-      currentField = '';
     } else {
-      currentField += ch;
+      if (ch === '"') {
+        inQuotes = true;
+      } else if (ch === ',') {
+        currentRow.push(currentField);
+        currentField = '';
+      } else if (ch === '\r') {
+        if (csvText[i + 1] === '\n') {
+          i++;
+        }
+        currentRow.push(currentField);
+        rows.push(currentRow);
+        currentRow = [];
+        currentField = '';
+      } else if (ch === '\n') {
+        currentRow.push(currentField);
+        rows.push(currentRow);
+        currentRow = [];
+        currentField = '';
+      } else {
+        currentField += ch;
+      }
     }
   }
+
   if (currentField.length > 0 || currentRow.length > 0) {
     currentRow.push(currentField);
     rows.push(currentRow);
   }
+
   return rows;
 }
 
-async function fetchViaCorsProxy(targetUrl: string): Promise<string> {
-  const res = await fetch('/api/sheet?url=' + encodeURIComponent(targetUrl));
-  if (res.ok) {
-    const text = await res.text();
-    if (text && !text.includes('ServiceLogin')) return text;
-  }
-  throw new SheetsApiError(500, 'Не удалось загрузить таблицу.');
+function decodeHtmlEntities(input: string): string {
+  return input
+    .replace(/&quot;/g, '"')
+    .replace(/&#39;/g, "'")
+    .replace(/&amp;/g, '&')
+    .replace(/&lt;/g, '<')
+    .replace(/&gt;/g, '>');
 }
 
 export async function fetchPublicSpreadsheetMeta(
   spreadsheetId: string
 ): Promise<SpreadsheetMetadata> {
-  const base = 'https://' + 'docs.' + 'google' + '.com/spreadsheets/d/' + spreadsheetId;
-  const html = await fetchViaCorsProxy(base + '/htmlview');
+  const cleanId = spreadsheetId.trim();
+  if (!/^[a-zA-Z0-9-_]{10,100}$/.test(cleanId)) {
+    throw new SheetsApiError(400, 'Некорректный идентификатор таблицы.');
+  }
+
+  const targetUrl = `https://docs.google.com/spreadsheets/d/${encodeURIComponent(
+    cleanId
+  )}/htmlview`;
+  const res = await fetch('/api/sheet?url=' + encodeURIComponent(targetUrl));
+
+  if (!res.ok) {
+    const errJson = await res
+      .clone()
+      .json()
+      .catch(() => null as { error?: string } | null);
+    throw new SheetsApiError(
+      res.status,
+      errJson?.error ||
+        (res.status === 401 || res.status === 403
+          ? 'Таблица закрыта для просмотра по ссылке. Попросите учителя включить доступ «Все, у кого есть ссылка» или войдите как редактор.'
+          : `Не удалось загрузить таблицу (HTTP ${res.status}).`)
+    );
+  }
+
+  const html = await res.text();
+  if (
+    html.includes('accounts.google.com/ServiceLogin') ||
+    html.includes('Request access')
+  ) {
+    throw new SheetsApiError(
+      403,
+      'У этой таблицы отключён просмотр по ссылке. Войдите через Google как участник с доступом.'
+    );
+  }
+
   const titleMatch = html.match(/<title>([^<]+)<\/title>/i);
-  const title = (titleMatch ? titleMatch[1] : 'Журнал')
-    .replace(/\s*-\s*Google.*$/i, '')
+  const rawTitle = titleMatch ? decodeHtmlEntities(titleMatch[1]) : 'Журнал';
+  const title = rawTitle
+    .replace(/\s*-\s*Google\s*(Sheets|Spreadsheets|Таблицы).*$/i, '')
     .trim();
 
-  const seen = new Set<number>();
+  const seenGids = new Set<number>();
   const sheets: SheetTabInfo[] = [];
-  const regex = /items\.push\(\{name:\s*"([^"]+)",\s*pageUrl:\s*"[^"]*",\s*gid:\s*"(\d+)"/g;
-  let m: RegExpExecArray | null;
-  while ((m = regex.exec(html)) !== null) {
-    const gid = Number(m[2]);
-    if (!seen.has(gid)) {
-      seen.add(gid);
-      sheets.push({ sheetId: gid, title: m[1], rowCount: 100, columnCount: 26 });
+  const tabRegex =
+    /items\.push\(\{name:\s*"([^"]+)",\s*pageUrl:\s*"[^"]*",\s*gid:\s*"(\d+)"/g;
+  let match: RegExpExecArray | null;
+  while ((match = tabRegex.exec(html)) !== null) {
+    const sheetName = decodeHtmlEntities(match[1]);
+    const gid = Number(match[2]);
+    if (!seenGids.has(gid)) {
+      seenGids.add(gid);
+      sheets.push({
+        sheetId: gid,
+        title: sheetName || 'Лист',
+        rowCount: 100,
+        columnCount: 26,
+      });
     }
   }
-  return { spreadsheetId, title: title || 'Школьный журнал', sheets };
+
+  return {
+    spreadsheetId: cleanId,
+    title: title || 'Школьный журнал',
+    sheets,
+  };
 }
 
 export async function fetchPublicSheetValues(
   spreadsheetId: string,
   gid: number
 ): Promise<string[][]> {
-  const base = 'https://' + 'docs.' + 'google' + '.com/spreadsheets/d/' + spreadsheetId;
-  const csv = await fetchViaCorsProxy(`${base}/export?format=csv&gid=${gid}`);
-  return parseCsv(csv);
+  const cleanId = spreadsheetId.trim();
+  const cleanGid = String(gid ?? 0).trim();
+  if (!/^[a-zA-Z0-9-_]{10,100}$/.test(cleanId)) {
+    throw new SheetsApiError(400, 'Некорректный идентификатор таблицы.');
+  }
+  if (!/^\d+$/.test(cleanGid)) {
+    throw new SheetsApiError(400, 'Некорректный идентификатор листа (gid).');
+  }
+
+  const targetUrl = `https://docs.google.com/spreadsheets/d/${encodeURIComponent(
+    cleanId
+  )}/export?format=csv&gid=${encodeURIComponent(cleanGid)}`;
+  const res = await fetch('/api/sheet?url=' + encodeURIComponent(targetUrl));
+
+  if (!res.ok) {
+    const errJson = await res
+      .clone()
+      .json()
+      .catch(() => null as { error?: string } | null);
+    throw new SheetsApiError(
+      res.status,
+      errJson?.error ||
+        (res.status === 401 || res.status === 403
+          ? 'Нет доступа к просмотру листа по ссылке.'
+          : `Не удалось загрузить лист (HTTP ${res.status}).`)
+    );
+  }
+
+  const contentType = res.headers.get('content-type') || '';
+  const bodyText = await res.text();
+  if (
+    contentType.includes('text/html') &&
+    bodyText.includes('ServiceLogin')
+  ) {
+    throw new SheetsApiError(403, 'Таблица требует входа в Google-аккаунт.');
+  }
+
+  return parseCsv(bodyText);
 }
+
 export async function fetchSpreadsheetMeta(
   spreadsheetId: string
 ): Promise<SpreadsheetMetadata> {

@@ -468,9 +468,6 @@ export const KNOWN_SUBJECTS = [
   'География',
   'Биология',
   'История',
-  'Арабский',
-  'Коран',
-  'Информатика',
 ];
 
 export const HOMEWORK_TEMPLATES = [

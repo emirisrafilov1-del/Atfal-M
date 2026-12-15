@@ -1,21 +1,29 @@
 import React, { useRef, useState } from 'react';
 import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
 import {
+  ArrowRight,
+  BookOpen,
+  Bookmark,
+  CalendarDays,
   Check,
+  ChevronDown,
+  ChevronUp,
   Download,
-  HardDrive,
+  ExternalLink,
+  GraduationCap,
+  HelpCircle,
   Lock,
+  NotebookPen,
   Palette,
+  Plus,
   Printer,
   RotateCcw,
   Sliders,
   Sparkles,
   Trash2,
   Upload,
+  Users,
   Video,
-  Plus,
-  ExternalLink,
-  Bookmark,
 } from 'lucide-react';
 import {
   AnimationIntensity,
@@ -33,6 +41,7 @@ import {
   ThemeId,
 } from '../data/schoolData';
 import { PosterFrame, PosterHeroHeader } from './PosterHeader';
+import { PWAInstallSettingsCard } from './PWAInstallBanner';
 
 interface SettingsViewProps {
   settings: AppSettings;
@@ -41,19 +50,176 @@ interface SettingsViewProps {
   onExportBackup: () => void;
   onImportBackup: (jsonText: string) => boolean;
   onSaveLinksAsDefault?: () => void;
+  onNavigateTab?: (
+    tab: 'schedule' | 'homework' | 'gradebook' | 'leaderboard'
+  ) => void;
 }
 
 type SettingsShelf = 'appearance' | 'school' | 'links' | 'backup';
+type HelpAudience = 'student' | 'parent';
 
 const SETTINGS_SHELVES: Array<{
   id: SettingsShelf;
   label: string;
   Icon: typeof Palette;
 }> = [
-  { id: 'appearance', label: 'Оформление', Icon: Palette },
-  { id: 'school', label: 'Эффекты и учёба', Icon: Sparkles },
-  { id: 'links', label: 'Видеоссылки', Icon: Video },
-  { id: 'backup', label: 'Данные', Icon: HardDrive },
+  { id: 'appearance', label: 'Цвета и вид', Icon: Palette },
+  { id: 'school', label: 'Учёба и анимации', Icon: Sparkles },
+  { id: 'links', label: 'Ссылки на уроки', Icon: Video },
+  { id: 'backup', label: 'Помощь и копия', Icon: HelpCircle },
+];
+
+const HELP_STEPS: Record<
+  HelpAudience,
+  Array<{
+    id: string;
+    shortTitle: string;
+    title: string;
+    description: string;
+    tips: string[];
+    actionLabel: string;
+    targetTab?: 'schedule' | 'homework' | 'gradebook';
+    targetShelf?: SettingsShelf;
+  }>
+> = {
+  student: [
+    {
+      id: 'step-schedule',
+      shortTitle: '1. Уроки и вход',
+      title: 'Расписание класса 5М и вход на онлайн-урок',
+      description:
+        'На главной странице всегда видно расписание с воскресенья по четверг и текущее время. Нажмите на любой предмет в таблице — откроется окно с кнопкой видеоурока.',
+      tips: [
+        'Зелёная надпись «Идёт сейчас» подсказывает, какой урок проходит прямо сейчас.',
+        'Внизу под расписанием можно отмечать готовность перед началом занятий.',
+        'Нажав на предмет, можно сразу посмотреть свои оценки или записать ДЗ.',
+      ],
+      actionLabel: 'Перейти в Расписание',
+      targetTab: 'schedule',
+    },
+    {
+      id: 'step-hw',
+      shortTitle: '2. Задания и таймер',
+      title: 'Дневник домашних заданий и таймер учёбы',
+      description:
+        'Записывайте домашние задания, чтобы ничего не забыть. Выберите предмет, напишите задание (или нажмите готовую фразу в «Быстрой вставке») и нажмите «Добавить».',
+      tips: [
+        'Кнопка «Срок и важность» позволяет указать дату сдачи и пометить важное задание.',
+        'Ставьте галочку слева от задания, когда выполните его.',
+        'Справа работает таймер учёбы (по умолчанию 25 минут) и перерыва.',
+      ],
+      actionLabel: 'Открыть Дневник ДЗ',
+      targetTab: 'homework',
+    },
+    {
+      id: 'step-grades',
+      shortTitle: '3. Мои оценки',
+      title: 'Электронный журнал, «Мой дневник» и расчёт балла',
+      description:
+        'Журнал автоматически загружает оценки класса 5М из Google Таблицы. Выберите своё имя в выпадающем списке один раз — приложение запомнит вас.',
+      tips: [
+        'Вкладка «Мой дневник» собирает все ваши предметы и оценки на одном экране.',
+        'Кнопка «Что если получу...» помогает посчитать, как изменится средний балл после новой оценки.',
+        'Четверти с замочком 🔒 откроются автоматически, когда появятся оценки.',
+      ],
+      actionLabel: 'Открыть Журнал',
+      targetTab: 'gradebook',
+    },
+    {
+      id: 'step-links',
+      shortTitle: '4. Ссылки и цвета',
+      title: 'Свои ссылки на Zoom/Meet и оформление',
+      description:
+        'Если у класса 5М изменилась ссылка на видеоурок или вы хотите добавить ссылки на учебники — укажите их во вкладке «Ссылки на уроки».',
+      tips: [
+        'Нажмите «Сделать мои ссылки по умолчанию», чтобы закрепить их навсегда на этом устройстве.',
+        'Во вкладке «Цвета и вид» можно выбрать светлую или тёмную тему и форму карточек.',
+        'Все изменения применяются сразу — перезагружать страницу не нужно.',
+      ],
+      actionLabel: 'Настроить ссылки',
+      targetShelf: 'links',
+    },
+  ],
+  parent: [
+    {
+      id: 'parent-grades',
+      shortTitle: '1. Оценки ребёнка',
+      title: 'Как быстро посмотреть успеваемость по всем предметам',
+      description:
+        'Откройте раздел «Журнал» и выберите вкладку «Мой дневник». Затем нажмите на имя вашего ребёнка в списке класса 5М — оно сохранится для следующих визитов.',
+      tips: [
+        'Сверху сразу виден общий средний балл и количество пятёрок, четвёрок, троек.',
+        'На карточке каждого предмета указана подсказка: например, сколько пятёрок нужно до «5».',
+        'Нажмите «Показывать даты», чтобы видеть, за какой именно день выставлена оценка.',
+      ],
+      actionLabel: 'Открыть Журнал',
+      targetTab: 'gradebook',
+    },
+    {
+      id: 'parent-schedule',
+      shortTitle: '2. Время уроков',
+      title: 'Контроль расписания и подключение к видеоурокам',
+      description:
+        'Во вкладке «Расписание» показано точное время каждого урока (с 8:00 до 12:00, с воскресенья по четверг) и кнопка быстрого входа в видеоконференцию.',
+      tips: [
+        'Расписание класса 5М зафиксировано — ребёнок не сможет случайно его удалить.',
+        'При нажатии на любой предмет откроется ссылка на урок и последние оценки по нему.',
+        'Чек-лист внизу помогает ребёнку проверить готовность: вода, тетрадь, тишина.',
+      ],
+      actionLabel: 'Открыть Расписание',
+      targetTab: 'schedule',
+    },
+    {
+      id: 'parent-hw',
+      shortTitle: '3. Проверка ДЗ',
+      title: 'Проверка домашних заданий и самостоятельная работа',
+      description:
+        'Во вкладке «Дневник ДЗ» ребёнок отмечает выполненные задания. Вы сразу видите вкладки «Сделать» и «Готово», чтобы проверить, что ещё осталось.',
+      tips: [
+        'Важные задания выделены заметным значком и всегда видны в списке.',
+        'Справа встроен спокойный таймер: ребёнок учится работать по 20–25 минут без отвлечений.',
+      ],
+      actionLabel: 'Открыть Дневник ДЗ',
+      targetTab: 'homework',
+    },
+    {
+      id: 'parent-transfer',
+      shortTitle: '4. Перенос и сброс',
+      title: 'Перенос настроек на другое устройство',
+      description:
+        'Оценки хранятся в облачной Google Таблице и видны с любого телефона. А личные ссылки на уроки и список ДЗ сохраняются на текущем устройстве.',
+      tips: [
+        'Чтобы перенести ссылки и ДЗ на другой телефон или планшет, нажмите «Скачать копию в файл» ниже.',
+        'На новом устройстве нажмите «Загрузить из файла» и выберите скачанный файл.',
+        'Если ребёнок сбил цвета, кнопка «Сбросить оформление и ДЗ» вернёт стандартный вид 5М (ссылки останутся).',
+      ],
+      actionLabel: 'Настроить ссылки',
+      targetShelf: 'links',
+    },
+  ],
+};
+
+const HELP_FAQ: Array<{ id: string; q: string; a: string }> = [
+  {
+    id: 'faq-login',
+    q: 'Нужно ли регистрироваться или вводить пароль?',
+    a: 'Нет. Для учеников и родителей всё открывается сразу и без пароля. Кнопка «Вход для учителя» внутри Журнала нужна только преподавателям, чтобы ставить оценки в Google Таблицу.',
+  },
+  {
+    id: 'faq-lock',
+    q: 'Почему на 2, 3 или 4 четверти нарисован замочек 🔒?',
+    a: 'Замочек показывает, что эта четверть ещё не началась или оценки за неё пока не выставлены в таблице. Как только появятся первые оценки, четверть откроется автоматически.',
+  },
+  {
+    id: 'faq-marks',
+    q: 'Что означают значки ✅, ❌ и Н в журнале?',
+    a: '✅ — домашнее задание выполнено; ❌ — домашнее задание не выполнено; Н — ученик отсутствовал на уроке; Ч — итоговая оценка за четверть.',
+  },
+  {
+    id: 'faq-links',
+    q: 'Почему ссылки или настройки иногда нужно было обновлять?',
+    a: 'Мы исправили это: теперь любое переключение темы, анимаций, таймера и ссылок сохраняется и применяется мгновенно, без перезагрузки. А кнопка «Сделать мои ссылки по умолчанию» закрепляет ваши адреса уроков даже после сброса.',
+  },
 ];
 
 export const SettingsView: React.FC<SettingsViewProps> = ({
@@ -63,6 +229,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   onExportBackup,
   onImportBackup,
   onSaveLinksAsDefault,
+  onNavigateTab,
 }) => {
   const prefersReduced = useReducedMotion();
   const effectiveIntensity: AnimationIntensity =
@@ -74,6 +241,8 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
 
   const [activeShelf, setActiveShelf] = useState<SettingsShelf>('appearance');
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const savedTimerRef = useRef<number | null>(null);
+  const [savedToast, setSavedToast] = useState(false);
   const [importNotice, setImportNotice] = useState<string | null>(null);
   const [linksSavedNotice, setLinksSavedNotice] = useState(false);
   const [newCustomTitle, setNewCustomTitle] = useState('');
@@ -83,6 +252,19 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   );
   const [confirmReset, setConfirmReset] = useState(false);
   const [newChecklistLabel, setNewChecklistLabel] = useState('');
+
+  // Interactive Help & Hints state
+  const [helpAudience, setHelpAudience] = useState<HelpAudience>('student');
+  const [activeHelpStepIdx, setActiveHelpStepIdx] = useState(0);
+  const [openFaqId, setOpenFaqId] = useState<string | null>('faq-login');
+  const [openShelfHint, setOpenShelfHint] = useState<SettingsShelf | null>(null);
+
+  const applySetting = (patch: Partial<AppSettings>) => {
+    onUpdateSettings(patch);
+    setSavedToast(true);
+    if (savedTimerRef.current) window.clearTimeout(savedTimerRef.current);
+    savedTimerRef.current = window.setTimeout(() => setSavedToast(false), 1800);
+  };
 
   const handleFileImport = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
@@ -107,11 +289,15 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
       ? 'rounded-2xl'
       : 'rounded-lg';
 
+  const currentHelpSteps = HELP_STEPS[helpAudience];
+  const currentHelpStep =
+    currentHelpSteps[activeHelpStepIdx] || currentHelpSteps[0];
+
   return (
     <div className="space-y-6 max-w-5xl mx-auto">
       <PosterHeroHeader
-        title="Настройки кабинета"
-        badgeText={`${settings.className} · Оформление`}
+        title="Настройки и помощь"
+        badgeText={`${settings.className} · Подсказки и оформление`}
         frameColorHex={activeTheme.frameOuterHex}
         animationIntensity={effectiveIntensity}
         compact
@@ -120,26 +306,53 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
       <PosterFrame
         frameColorHex={activeTheme.frameOuterHex}
         borderStyle={settings.borderStyle}
-        innerClassName="p-5 sm:p-8"
+        innerClassName="p-4 sm:p-8"
       >
         {/* Header */}
         <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4 pb-5 border-b border-[#E2E8F0] dark:border-slate-800">
           <div>
             <h2 className="font-display font-black text-xl sm:text-2xl text-[#0E2954] dark:text-white flex items-center gap-2">
               <Sliders className="w-5 h-5 text-[#1D4ED8] dark:text-sky-300" />
-              Параметры и дизайн
+              Параметры и подсказки
             </h2>
             <p className="mt-1 text-xs sm:text-sm text-[#475569] dark:text-slate-400">
-              Выбирайте тему постера, силу анимаций, цвета предметов, девиз и чек-лист.
+              Всё сохраняется сразу после нажатия — перезагружать страницу не нужно.
             </p>
           </div>
           <div className="flex flex-wrap items-center gap-2">
+            <AnimatePresence>
+              {savedToast && (
+                <motion.span
+                  initial={{ opacity: 0, scale: 0.9 }}
+                  animate={{ opacity: 1, scale: 1 }}
+                  exit={{ opacity: 0, scale: 0.9 }}
+                  className="inline-flex items-center gap-1 px-3 py-1.5 rounded-full bg-[#DCFCE7] text-[#166534] border border-[#2BB656] text-xs font-extrabold whitespace-nowrap"
+                >
+                  <Check className="w-3.5 h-3.5" />
+                  Сохранено
+                </motion.span>
+              )}
+            </AnimatePresence>
+            <motion.button
+              type="button"
+              whileHover={shouldAnimate ? { scale: 1.03 } : undefined}
+              whileTap={shouldAnimate ? { scale: 0.96 } : undefined}
+              onClick={() => setActiveShelf('backup')}
+              className={`inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-extrabold rounded-xl border-2 transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                activeShelf === 'backup'
+                  ? 'bg-[#FFE135] border-[#0E2954] text-[#0E2954]'
+                  : 'bg-[#E5F6FE] dark:bg-sky-950/60 border-[#1D4ED8]/40 dark:border-sky-700 text-[#0E2954] dark:text-sky-200 hover:bg-[#D5EFFC]'
+              }`}
+            >
+              <HelpCircle className="w-3.5 h-3.5" />
+              Как пользоваться?
+            </motion.button>
             <motion.button
               type="button"
               whileHover={shouldAnimate ? { scale: 1.03 } : undefined}
               whileTap={shouldAnimate ? { scale: 0.96 } : undefined}
               onClick={() => window.print()}
-              className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-bold bg-[#F8FBFE] dark:bg-slate-800 border-2 border-[#1D4ED8]/35 dark:border-slate-700 text-[#0E2954] dark:text-white rounded-xl hover:bg-[#E5F6FE] cursor-pointer"
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-bold bg-[#F8FBFE] dark:bg-slate-800 border-2 border-[#1D4ED8]/35 dark:border-slate-700 text-[#0E2954] dark:text-white rounded-xl hover:bg-[#E5F6FE] whitespace-nowrap shrink-0 cursor-pointer"
             >
               <Printer className="w-3.5 h-3.5" />
               Печать
@@ -156,37 +369,73 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                 key={id}
                 type="button"
                 onClick={() => setActiveShelf(id)}
-                className={`relative flex items-center justify-center gap-2 py-2.5 px-3 rounded-xl text-xs sm:text-sm font-bold transition-colors cursor-pointer ${
+                className={`relative flex items-center justify-center gap-2 py-2.5 px-2.5 rounded-xl text-xs sm:text-sm font-bold transition-colors cursor-pointer ${
                   isActive
-                    ? 'text-[#0E2954]'
+                    ? 'bg-[#FFE135] text-[#0E2954] border border-[#0E2954]/25 shadow-xs'
                     : 'text-[#475569] dark:text-slate-300 hover:text-[#0E2954] dark:hover:text-white'
                 }`}
               >
-                {isActive && (
-                  <motion.span
-                    layoutId={shouldAnimate ? 'settings-shelf-pill' : undefined}
-                    transition={{ type: 'spring', stiffness: 420, damping: 32 }}
-                    className="absolute inset-0 rounded-xl bg-[#FFE135] border border-[#0E2954]/25 shadow-xs"
-                  />
-                )}
-                <Icon className="relative z-10 w-4 h-4 shrink-0" />
-                <span className="relative z-10 truncate">{label}</span>
+                <Icon className="w-4 h-4 shrink-0" />
+                <span className="truncate">{label}</span>
               </button>
             );
           })}
         </div>
 
-        {/* Animated Shelf Content */}
-        <AnimatePresence mode="wait">
-          {activeShelf === 'appearance' && (
-            <motion.div
-              key="shelf-appearance"
-              initial={shouldAnimate ? { opacity: 0, y: 8 } : false}
-              animate={{ opacity: 1, y: 0 }}
-              exit={shouldAnimate ? { opacity: 0, y: -6 } : undefined}
-              transition={{ duration: 0.2 }}
-              className="pt-6 space-y-6"
-            >
+        {/* Shelf Content (instant switch without blocking exit wait) */}
+        {activeShelf === 'appearance' && (
+          <motion.div
+            key="shelf-appearance"
+            initial={shouldAnimate ? { opacity: 0, y: 6 } : false}
+            animate={{ opacity: 1, y: 0 }}
+            transition={{ duration: 0.16 }}
+            className="pt-6 space-y-6"
+          >
+              {/* Contextual Interactive Hint for Appearance Shelf */}
+              <div className="rounded-2xl bg-[#F8FBFE] dark:bg-slate-800/60 border border-[#DCE8F5] dark:border-slate-700 overflow-hidden">
+                <button
+                  type="button"
+                  onClick={() =>
+                    setOpenShelfHint((prev) =>
+                      prev === 'appearance' ? null : 'appearance'
+                    )
+                  }
+                  className="w-full px-4 py-2.5 flex items-center justify-between gap-2 text-left text-xs font-bold text-[#1D4ED8] dark:text-sky-300 cursor-pointer hover:bg-[#E5F6FE]/50 dark:hover:bg-slate-800"
+                >
+                  <span className="inline-flex items-center gap-2">
+                    <HelpCircle className="w-4 h-4 shrink-0" />
+                    Подсказка: как изменить цвета, форму карточек и размер текста
+                  </span>
+                  {openShelfHint === 'appearance' ? (
+                    <ChevronUp className="w-4 h-4 shrink-0" />
+                  ) : (
+                    <ChevronDown className="w-4 h-4 shrink-0" />
+                  )}
+                </button>
+                <AnimatePresence>
+                  {openShelfHint === 'appearance' && (
+                    <motion.div
+                      initial={shouldAnimate ? { opacity: 0, height: 0 } : false}
+                      animate={{ opacity: 1, height: 'auto' }}
+                      exit={shouldAnimate ? { opacity: 0, height: 0 } : undefined}
+                      className="overflow-hidden"
+                    >
+                      <div className="px-4 pb-3.5 pt-1 text-xs text-[#334E7B] dark:text-slate-300 space-y-1.5 border-t border-[#DCE8F5] dark:border-slate-700">
+                        <p>
+                          1. Нажмите на любую из 8 карточек ниже, чтобы поменять фон и цвета всего сайта (есть светлые и тёмные темы для вечера).
+                        </p>
+                        <p>
+                          2. В блоке «Живой предпросмотр» сразу видно, как выглядят уроки и рамки в выбранном стиле.
+                        </p>
+                        <p>
+                          3. Если текст кажется мелким — выберите «Крупный» в пункте «Размер шрифта уроков».
+                        </p>
+                      </div>
+                    </motion.div>
+                  )}
+                </AnimatePresence>
+              </div>
+
               {/* Live Mini Poster Preview */}
               <div className="p-4 rounded-2xl bg-gradient-to-r from-[#E5F6FE] via-[#FFFDF5] to-[#FEF3C7] dark:from-slate-800 dark:via-slate-900 dark:to-slate-800 border-2 border-[#1D4ED8]/40 dark:border-slate-700 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
                 <div>
@@ -238,7 +487,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                         transition={{ duration: 0.2, delay: shouldAnimate ? idx * 0.025 : 0 }}
                         whileHover={shouldAnimate ? { y: -2, scale: 1.02 } : undefined}
                         whileTap={shouldAnimate ? { scale: 0.97 } : undefined}
-                        onClick={() => onUpdateSettings({ theme: themeKey })}
+                        onClick={() => applySetting({ theme: themeKey })}
                         className={`text-left p-3.5 rounded-2xl border-2 transition-colors cursor-pointer ${
                           isSelected
                             ? 'border-[#1D4ED8] dark:border-[#FFD43B] bg-[#FFFDF8] dark:bg-slate-800 shadow-sm'
@@ -295,7 +544,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                         key={item.id}
                         type="button"
                         whileTap={shouldAnimate ? { scale: 0.95 } : undefined}
-                        onClick={() => onUpdateSettings({ borderStyle: item.id })}
+                        onClick={() => applySetting({ borderStyle: item.id })}
                         className={`py-2 px-2 text-xs font-bold rounded-xl border cursor-pointer transition-colors ${
                           settings.borderStyle === item.id
                             ? 'bg-[#FFE135] text-[#0E2954] border-[#0E2954]/30'
@@ -324,7 +573,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                         key={item.id}
                         type="button"
                         whileTap={shouldAnimate ? { scale: 0.95 } : undefined}
-                        onClick={() => onUpdateSettings({ cardShape: item.id })}
+                        onClick={() => applySetting({ cardShape: item.id })}
                         className={`py-2 px-1.5 text-xs font-bold rounded-xl border cursor-pointer transition-colors ${
                           settings.cardShape === item.id
                             ? 'bg-[#1D4ED8] dark:bg-[#FFD43B] text-white dark:text-[#0E2954] border-[#1D4ED8] dark:border-[#FFD43B]'
@@ -353,7 +602,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                         key={item.id}
                         type="button"
                         whileTap={shouldAnimate ? { scale: 0.95 } : undefined}
-                        onClick={() => onUpdateSettings({ tableDensity: item.id })}
+                        onClick={() => applySetting({ tableDensity: item.id })}
                         className={`py-2 px-1.5 text-xs font-bold rounded-xl border cursor-pointer transition-colors ${
                           settings.tableDensity === item.id
                             ? 'bg-[#1D4ED8] dark:bg-[#FFD43B] text-white dark:text-[#0E2954] border-[#1D4ED8] dark:border-[#FFD43B]'
@@ -381,7 +630,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                         key={item.id}
                         type="button"
                         whileTap={shouldAnimate ? { scale: 0.95 } : undefined}
-                        onClick={() => onUpdateSettings({ fontScale: item.id })}
+                        onClick={() => applySetting({ fontScale: item.id })}
                         className={`py-2 px-2 text-xs font-bold rounded-xl border cursor-pointer transition-colors ${
                           settings.fontScale === item.id
                             ? 'bg-[#1D4ED8] dark:bg-[#FFD43B] text-white dark:text-[#0E2954] border-[#1D4ED8] dark:border-[#FFD43B]'
@@ -429,7 +678,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                             whileHover={shouldAnimate ? { scale: 1.15 } : undefined}
                             whileTap={shouldAnimate ? { scale: 0.92 } : undefined}
                             onClick={() =>
-                              onUpdateSettings({
+                              applySetting({
                                 subjectColors: {
                                   ...settings.subjectColors,
                                   [editingColorSubject]: colorKey,
@@ -461,12 +710,56 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           {activeShelf === 'school' && (
             <motion.div
               key="shelf-school"
-              initial={shouldAnimate ? { opacity: 0, y: 8 } : false}
+              initial={shouldAnimate ? { opacity: 0, y: 6 } : false}
               animate={{ opacity: 1, y: 0 }}
-              exit={shouldAnimate ? { opacity: 0, y: -6 } : undefined}
-              transition={{ duration: 0.2 }}
+              transition={{ duration: 0.16 }}
               className="pt-6 space-y-6"
             >
+              {/* Contextual Interactive Hint for Study & Animations Shelf */}
+              <div className="rounded-2xl bg-[#F8FBFE] dark:bg-slate-800/60 border border-[#DCE8F5] dark:border-slate-700 overflow-hidden">
+                <button
+                  type="button"
+                  onClick={() =>
+                    setOpenShelfHint((prev) =>
+                      prev === 'school' ? null : 'school'
+                    )
+                  }
+                  className="w-full px-4 py-2.5 flex items-center justify-between gap-2 text-left text-xs font-bold text-[#1D4ED8] dark:text-sky-300 cursor-pointer hover:bg-[#E5F6FE]/50 dark:hover:bg-slate-800"
+                >
+                  <span className="inline-flex items-center gap-2">
+                    <HelpCircle className="w-4 h-4 shrink-0" />
+                    Подсказка: зачем нужен таймер, чек-лист и настройка анимаций
+                  </span>
+                  {openShelfHint === 'school' ? (
+                    <ChevronUp className="w-4 h-4 shrink-0" />
+                  ) : (
+                    <ChevronDown className="w-4 h-4 shrink-0" />
+                  )}
+                </button>
+                <AnimatePresence>
+                  {openShelfHint === 'school' && (
+                    <motion.div
+                      initial={shouldAnimate ? { opacity: 0, height: 0 } : false}
+                      animate={{ opacity: 1, height: 'auto' }}
+                      exit={shouldAnimate ? { opacity: 0, height: 0 } : undefined}
+                      className="overflow-hidden"
+                    >
+                      <div className="px-4 pb-3.5 pt-1 text-xs text-[#334E7B] dark:text-slate-300 space-y-1.5 border-t border-[#DCE8F5] dark:border-slate-700">
+                        <p>
+                          • Если экран телефона тормозит или хочется меньше движения — поставьте анимации на «Плавные» или «Выкл».
+                        </p>
+                        <p>
+                          • Время «Таймера занятий» сразу обновится на странице «Дневник ДЗ».
+                        </p>
+                        <p>
+                          • Чек-лист готовности отображается внизу под расписанием — туда можно добавить свои напоминания перед уроком.
+                        </p>
+                      </div>
+                    </motion.div>
+                  )}
+                </AnimatePresence>
+              </div>
+
               {/* Fixed Class 5М Notice */}
               <div className="p-3.5 rounded-2xl bg-[#FFFDF5] dark:bg-slate-800/80 border-2 border-[#FFD43B] flex items-center gap-2.5 text-xs sm:text-sm text-[#0E2954] dark:text-slate-200">
                 <Lock className="w-4 h-4 text-[#D97706] shrink-0" />
@@ -495,7 +788,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                         type="button"
                         whileTap={shouldAnimate ? { scale: 0.95 } : undefined}
                         onClick={() =>
-                          onUpdateSettings({
+                          applySetting({
                             animationIntensity: opt.id,
                             enableAnimations: opt.id !== 'off',
                           })
@@ -523,7 +816,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                       <button
                         key={mins}
                         type="button"
-                        onClick={() => onUpdateSettings({ pomodoroWorkMins: mins })}
+                        onClick={() => applySetting({ pomodoroWorkMins: mins })}
                         className={`py-2 text-xs font-mono-tabular font-bold rounded-xl border cursor-pointer transition-colors ${
                           settings.pomodoroWorkMins === mins
                             ? 'bg-[#1D4ED8] dark:bg-[#FFD43B] text-white dark:text-[#0E2954] border-[#1D4ED8]'
@@ -546,7 +839,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                   <input
                     type="text"
                     value={settings.schoolName}
-                    onChange={(e) => onUpdateSettings({ schoolName: e.target.value })}
+                    onChange={(e) => applySetting({ schoolName: e.target.value })}
                     className="w-full px-3.5 py-2.5 text-sm font-medium text-[#0E2954] dark:text-white bg-[#FFFDF8] dark:bg-slate-800 border border-[#CBD8E6] dark:border-slate-700 rounded-xl focus:outline-none focus:border-[#1D4ED8]"
                   />
                 </div>
@@ -559,7 +852,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                     type="text"
                     value={settings.duaTranslation}
                     onChange={(e) =>
-                      onUpdateSettings({ duaTranslation: e.target.value })
+                      applySetting({ duaTranslation: e.target.value })
                     }
                     className="w-full px-3.5 py-2.5 text-sm font-medium text-[#0E2954] dark:text-white bg-[#FFFDF8] dark:bg-slate-800 border border-[#CBD8E6] dark:border-slate-700 rounded-xl focus:outline-none focus:border-[#1D4ED8]"
                   />
@@ -573,7 +866,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                 <input
                   type="text"
                   value={settings.studentQuote}
-                  onChange={(e) => onUpdateSettings({ studentQuote: e.target.value })}
+                  onChange={(e) => applySetting({ studentQuote: e.target.value })}
                   placeholder="Напишите свой мотивирующий девиз..."
                   className="w-full px-3.5 py-2.5 text-sm font-medium text-[#0E2954] dark:text-white bg-[#FFFDF8] dark:bg-slate-800 border border-[#CBD8E6] dark:border-slate-700 rounded-xl focus:outline-none focus:border-[#1D4ED8]"
                 />
@@ -582,7 +875,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                     <button
                       key={q}
                       type="button"
-                      onClick={() => onUpdateSettings({ studentQuote: q })}
+                      onClick={() => applySetting({ studentQuote: q })}
                       className="px-2.5 py-1 text-[11px] font-semibold bg-[#F8FBFE] dark:bg-slate-800 border border-[#CBD8E6] dark:border-slate-700 rounded-full text-[#475569] dark:text-slate-300 hover:bg-[#FFE135] hover:text-[#0E2954] cursor-pointer"
                     >
                       {q}
@@ -626,7 +919,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                       type="checkbox"
                       checked={settings[toggle.key]}
                       onChange={(e) =>
-                        onUpdateSettings({ [toggle.key]: e.target.checked })
+                        applySetting({ [toggle.key]: e.target.checked })
                       }
                       className="w-4 h-4 accent-[#1D4ED8] dark:accent-[#FFD43B] cursor-pointer"
                     />
@@ -650,65 +943,109 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                       </span>
                       <button
                         type="button"
-                        onClick={() =>
-                          onUpdateSettings({
-                            checklistItems: settings.checklistItems.filter(
-                              (c) => c.id !== item.id
-                            ),
-                          })
-                        }
-                        className="p-1 text-[#94A3B8] hover:text-[#EF4444] cursor-pointer"
-                        aria-label="Удалить пункт"
-                      >
-                        <Trash2 className="w-3.5 h-3.5" />
-                      </button>
-                    </div>
-                  ))}
-                </div>
-                <div className="flex gap-2">
-                  <input
-                    type="text"
-                    value={newChecklistLabel}
-                    onChange={(e) => setNewChecklistLabel(e.target.value)}
-                    placeholder="Новый пункт чек-листа..."
-                    className="flex-1 px-3 py-2 text-xs text-[#0E2954] dark:text-white bg-white dark:bg-slate-900 border border-[#CBD8E6] dark:border-slate-700 rounded-xl focus:outline-none focus:border-[#1D4ED8]"
-                  />
-                  <button
-                    type="button"
-                    disabled={!newChecklistLabel.trim()}
-                    onClick={() => {
-                      if (!newChecklistLabel.trim()) return;
-                      onUpdateSettings({
-                        checklistItems: [
-                          ...(settings.checklistItems || []),
-                          {
-                            id: `hab-${Date.now()}`,
-                            label: newChecklistLabel.trim(),
-                            done: false,
-                          },
-                        ],
-                      });
-                      setNewChecklistLabel('');
-                    }}
-                    className="inline-flex items-center gap-1 px-3 py-2 text-xs font-bold bg-[#FFE135] border border-[#0E2954]/30 text-[#0E2954] rounded-xl disabled:opacity-45 cursor-pointer"
-                  >
-                    <Plus className="w-3.5 h-3.5" />
-                    Добавить
-                  </button>
-                </div>
+                      onClick={() =>
+                        applySetting({
+                          checklistItems: settings.checklistItems.filter(
+                            (c) => c.id !== item.id
+                          ),
+                        })
+                      }
+                      className="p-1 text-[#94A3B8] hover:text-[#EF4444] cursor-pointer"
+                      aria-label="Удалить пункт"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+                ))}
               </div>
-            </motion.div>
-          )}
+              <div className="flex gap-2">
+                <input
+                  type="text"
+                  value={newChecklistLabel}
+                  onChange={(e) => setNewChecklistLabel(e.target.value)}
+                  placeholder="Новый пункт чек-листа..."
+                  className="flex-1 px-3 py-2 text-xs text-[#0E2954] dark:text-white bg-white dark:bg-slate-900 border border-[#CBD8E6] dark:border-slate-700 rounded-xl focus:outline-none focus:border-[#1D4ED8]"
+                />
+                <button
+                  type="button"
+                  disabled={!newChecklistLabel.trim()}
+                  onClick={() => {
+                    if (!newChecklistLabel.trim()) return;
+                    applySetting({
+                      checklistItems: [
+                        ...(settings.checklistItems || []),
+                        {
+                          id: `hab-${Date.now()}`,
+                          label: newChecklistLabel.trim(),
+                          done: false,
+                        },
+                      ],
+                    });
+                    setNewChecklistLabel('');
+                  }}
+                  className="inline-flex items-center gap-1 px-3 py-2 text-xs font-bold bg-[#FFE135] border border-[#0E2954]/30 text-[#0E2954] rounded-xl disabled:opacity-45 cursor-pointer"
+                >
+                  <Plus className="w-3.5 h-3.5" />
+                  Добавить
+                </button>
+              </div>
+            </div>
+          </motion.div>
+        )}
 
-          {activeShelf === 'links' && (
+        {activeShelf === 'links' && (
             <motion.div
               key="shelf-links"
-              initial={shouldAnimate ? { opacity: 0, y: 8 } : false}
+              initial={shouldAnimate ? { opacity: 0, y: 6 } : false}
               animate={{ opacity: 1, y: 0 }}
-              exit={shouldAnimate ? { opacity: 0, y: -6 } : undefined}
-              transition={{ duration: 0.2 }}
+              transition={{ duration: 0.16 }}
               className="pt-6 space-y-5"
             >
+              {/* Contextual Interactive Hint for Links Shelf */}
+              <div className="rounded-2xl bg-[#F8FBFE] dark:bg-slate-800/60 border border-[#DCE8F5] dark:border-slate-700 overflow-hidden">
+                <button
+                  type="button"
+                  onClick={() =>
+                    setOpenShelfHint((prev) =>
+                      prev === 'links' ? null : 'links'
+                    )
+                  }
+                  className="w-full px-4 py-2.5 flex items-center justify-between gap-2 text-left text-xs font-bold text-[#1D4ED8] dark:text-sky-300 cursor-pointer hover:bg-[#E5F6FE]/50 dark:hover:bg-slate-800"
+                >
+                  <span className="inline-flex items-center gap-2">
+                    <HelpCircle className="w-4 h-4 shrink-0" />
+                    Подсказка: как прикрепить ссылку Zoom / Meet ко всем урокам
+                  </span>
+                  {openShelfHint === 'links' ? (
+                    <ChevronUp className="w-4 h-4 shrink-0" />
+                  ) : (
+                    <ChevronDown className="w-4 h-4 shrink-0" />
+                  )}
+                </button>
+                <AnimatePresence>
+                  {openShelfHint === 'links' && (
+                    <motion.div
+                      initial={shouldAnimate ? { opacity: 0, height: 0 } : false}
+                      animate={{ opacity: 1, height: 'auto' }}
+                      exit={shouldAnimate ? { opacity: 0, height: 0 } : undefined}
+                      className="overflow-hidden"
+                    >
+                      <div className="px-4 pb-3.5 pt-1 text-xs text-[#334E7B] dark:text-slate-300 space-y-1.5 border-t border-[#DCE8F5] dark:border-slate-700">
+                        <p>
+                          1. Если все уроки проходят по одной ссылке — вставьте её в поле «Общая ссылка класса 5М по умолчанию» и нажмите «Применить ко всем предметам».
+                        </p>
+                        <p>
+                          2. Если у каждого учителя своя ссылка — вставьте нужную ссылку под конкретным предметом.
+                        </p>
+                        <p>
+                          3. Нажмите жёлтую кнопку «Сделать мои ссылки по умолчанию», чтобы эти ссылки сохранились даже при сбросе оформления.
+                        </p>
+                      </div>
+                    </motion.div>
+                  )}
+                </AnimatePresence>
+              </div>
+
               <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
                 <div>
                   <h3 className="font-display font-extrabold text-lg text-[#0E2954] dark:text-white">
@@ -755,7 +1092,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                     type="url"
                     value={settings.defaultMeetingUrl}
                     onChange={(e) =>
-                      onUpdateSettings({ defaultMeetingUrl: e.target.value })
+                      applySetting({ defaultMeetingUrl: e.target.value })
                     }
                     placeholder="https://meet.google.com/... или https://zoom.us/j/..."
                     className="flex-1 px-3.5 py-2.5 text-sm text-[#0E2954] dark:text-white bg-white dark:bg-slate-900 border border-[#CBD8E6] dark:border-slate-700 rounded-xl focus:outline-none focus:border-[#1D4ED8]"
@@ -772,7 +1109,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                             updated[s] = settings.defaultMeetingUrl.trim();
                           }
                         }
-                        onUpdateSettings({ subjectLinks: updated });
+                        applySetting({ subjectLinks: updated });
                         if (onSaveLinksAsDefault) onSaveLinksAsDefault();
                         setLinksSavedNotice(true);
                         window.setTimeout(() => setLinksSavedNotice(false), 2400);
@@ -804,7 +1141,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                         type="url"
                         value={settings.subjectLinks[subj] || ''}
                         onChange={(e) =>
-                          onUpdateSettings({
+                          applySetting({
                             subjectLinks: {
                               ...settings.subjectLinks,
                               [subj]: e.target.value,
@@ -850,7 +1187,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                         <button
                           type="button"
                           onClick={() =>
-                            onUpdateSettings({
+                            applySetting({
                               customLinks: (settings.customLinks || []).filter(
                                 (x) => x.id !== lnk.id
                               ),
@@ -889,7 +1226,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                       const formattedUrl = /^https?:\/\//i.test(rawUrl)
                         ? rawUrl
                         : `https://${rawUrl}`;
-                      onUpdateSettings({
+                      applySetting({
                         customLinks: [
                           ...(settings.customLinks || []),
                           {
@@ -915,18 +1252,228 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           {activeShelf === 'backup' && (
             <motion.div
               key="shelf-backup"
-              initial={shouldAnimate ? { opacity: 0, y: 8 } : false}
+              initial={shouldAnimate ? { opacity: 0, y: 6 } : false}
               animate={{ opacity: 1, y: 0 }}
-              exit={shouldAnimate ? { opacity: 0, y: -6 } : undefined}
-              transition={{ duration: 0.2 }}
+              transition={{ duration: 0.16 }}
               className="pt-6 space-y-6"
             >
+              <PWAInstallSettingsCard />
+
+              {/* Interactive Built-In Help Center for Parents & Students */}
+              <div className="p-4 sm:p-5 rounded-2xl bg-gradient-to-br from-[#E5F6FE] via-[#FFFDF5] to-[#FEF9C3]/50 dark:from-slate-800 dark:via-slate-900 dark:to-slate-800 border-2 border-[#1D4ED8]/40 dark:border-slate-700 space-y-4">
+                <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+                  <div>
+                    <h3 className="font-display font-black text-lg text-[#0E2954] dark:text-white flex items-center gap-2">
+                      <HelpCircle className="w-5 h-5 text-[#1D4ED8] dark:text-sky-300 shrink-0" />
+                      Интерактивный помощник: как всё устроено
+                    </h3>
+                    <p className="mt-0.5 text-xs text-[#475569] dark:text-slate-300">
+                      Выберите, кто пользуется приложением, и нажимайте на шаги ниже.
+                    </p>
+                  </div>
+
+                  {/* Role Toggle: Student vs Parent */}
+                  <div className="inline-flex items-center gap-1 p-1 bg-white/90 dark:bg-slate-800 border border-[#CBD8E6] dark:border-slate-700 rounded-xl self-start sm:self-auto max-w-full">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setHelpAudience('student');
+                        setActiveHelpStepIdx(0);
+                      }}
+                      className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-bold rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                        helpAudience === 'student'
+                          ? 'bg-[#FFE135] text-[#0E2954] border border-[#0E2954]/25 shadow-2xs'
+                          : 'text-[#475569] dark:text-slate-300 hover:text-[#0E2954]'
+                      }`}
+                    >
+                      <GraduationCap className="w-3.5 h-3.5" />
+                      Для ученика
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setHelpAudience('parent');
+                        setActiveHelpStepIdx(0);
+                      }}
+                      className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-bold rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                        helpAudience === 'parent'
+                          ? 'bg-[#1D4ED8] text-white shadow-2xs'
+                          : 'text-[#475569] dark:text-slate-300 hover:text-[#0E2954]'
+                      }`}
+                    >
+                      <Users className="w-3.5 h-3.5" />
+                      Для родителей
+                    </button>
+                  </div>
+                </div>
+
+                {/* Interactive Step Selector */}
+                <div className="grid grid-cols-2 lg:grid-cols-4 gap-2">
+                  {currentHelpSteps.map((step, idx) => {
+                    const isActive = idx === activeHelpStepIdx;
+                    return (
+                      <button
+                        key={step.id}
+                        type="button"
+                        onClick={() => setActiveHelpStepIdx(idx)}
+                        className={`px-3 py-2.5 rounded-xl text-left text-xs font-bold border-2 transition-colors cursor-pointer ${
+                          isActive
+                            ? 'bg-white dark:bg-slate-900 border-[#1D4ED8] dark:border-[#FFD43B] text-[#0E2954] dark:text-white shadow-xs'
+                            : 'bg-white/65 dark:bg-slate-800/65 border-transparent text-[#475569] dark:text-slate-300 hover:bg-white dark:hover:bg-slate-800'
+                        }`}
+                      >
+                        <span className="block truncate">{step.shortTitle}</span>
+                      </button>
+                    );
+                  })}
+                </div>
+
+                {/* Active Interactive Step Detail Card */}
+                <div className="p-4 rounded-2xl bg-white dark:bg-slate-900 border border-[#CBD8E6] dark:border-slate-700 space-y-3">
+                  <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
+                    <h4 className="font-display font-extrabold text-sm sm:text-base text-[#0E2954] dark:text-white">
+                      {currentHelpStep.title}
+                    </h4>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        if (currentHelpStep.targetTab && onNavigateTab) {
+                          onNavigateTab(currentHelpStep.targetTab);
+                        } else if (currentHelpStep.targetShelf) {
+                          setActiveShelf(currentHelpStep.targetShelf);
+                        }
+                      }}
+                      className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-extrabold bg-[#FFE135] border-2 border-[#0E2954] text-[#0E2954] rounded-xl hover:brightness-95 whitespace-nowrap shrink-0 cursor-pointer self-start sm:self-auto"
+                    >
+                      {currentHelpStep.targetTab === 'schedule' && (
+                        <CalendarDays className="w-3.5 h-3.5" />
+                      )}
+                      {currentHelpStep.targetTab === 'homework' && (
+                        <NotebookPen className="w-3.5 h-3.5" />
+                      )}
+                      {currentHelpStep.targetTab === 'gradebook' && (
+                        <BookOpen className="w-3.5 h-3.5" />
+                      )}
+                      {currentHelpStep.targetShelf === 'links' && (
+                        <Video className="w-3.5 h-3.5" />
+                      )}
+                      <span>{currentHelpStep.actionLabel}</span>
+                      <ArrowRight className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+
+                  <p className="text-xs sm:text-sm text-[#334E7B] dark:text-slate-300 leading-relaxed">
+                    {currentHelpStep.description}
+                  </p>
+
+                  <ul className="space-y-1.5 pt-1">
+                    {currentHelpStep.tips.map((tip) => (
+                      <li
+                        key={tip}
+                        className="flex items-start gap-2 text-xs text-[#475569] dark:text-slate-300"
+                      >
+                        <Check className="w-3.5 h-3.5 text-[#2BB656] shrink-0 mt-0.5" />
+                        <span>{tip}</span>
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+
+                {/* Quick Visual Legend of Marks & Locks */}
+                <div className="p-3.5 rounded-xl bg-white/85 dark:bg-slate-800/80 border border-[#DCE8F5] dark:border-slate-700 space-y-2">
+                  <div className="text-xs font-extrabold text-[#0E2954] dark:text-white">
+                    Шпаргалка по значкам в журнале:
+                  </div>
+                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-xs">
+                    <div className="flex items-center gap-2 text-[#166534] dark:text-emerald-300 font-semibold">
+                      <span className="px-2 py-0.5 rounded-md bg-[#DCFCE7] text-[#166534] font-mono-tabular font-bold">
+                        5 / 4
+                      </span>
+                      <span>Хорошие оценки</span>
+                    </div>
+                    <div className="flex items-center gap-2 text-[#047857] dark:text-emerald-300 font-semibold">
+                      <span className="px-2 py-0.5 rounded-md bg-[#ECFDF5] text-[#047857] font-bold">
+                        ✅ / ❌
+                      </span>
+                      <span>ДЗ сдано / не сдано</span>
+                    </div>
+                    <div className="flex items-center gap-2 text-[#6B21A8] dark:text-purple-300 font-semibold">
+                      <span className="px-2 py-0.5 rounded-md bg-[#F3E8FF] text-[#6B21A8] font-bold">
+                        Н
+                      </span>
+                      <span>Пропуск урока</span>
+                    </div>
+                    <div className="flex items-center gap-2 text-[#475569] dark:text-slate-300 font-semibold">
+                      <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-[#F1F5F9] text-[#64748B] font-bold">
+                        <Lock className="w-3 h-3" />
+                      </span>
+                      <span>Четверть закрыта</span>
+                    </div>
+                  </div>
+                </div>
+
+                {/* Expandable FAQ Accordion */}
+                <div className="space-y-2 pt-1">
+                  <div className="text-xs font-extrabold text-[#0E2954] dark:text-white">
+                    Частые вопросы (нажмите, чтобы открыть ответ):
+                  </div>
+                  {HELP_FAQ.map((item) => {
+                    const isOpen = openFaqId === item.id;
+                    return (
+                      <div
+                        key={item.id}
+                        className="rounded-xl bg-white dark:bg-slate-900 border border-[#DCE8F5] dark:border-slate-700 overflow-hidden"
+                      >
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setOpenFaqId((prev) =>
+                              prev === item.id ? null : item.id
+                            )
+                          }
+                          className="w-full px-3.5 py-2.5 flex items-center justify-between gap-2 text-left text-xs font-bold text-[#0E2954] dark:text-white cursor-pointer hover:bg-[#F8FBFE] dark:hover:bg-slate-800/70"
+                        >
+                          <span>{item.q}</span>
+                          {isOpen ? (
+                            <ChevronUp className="w-4 h-4 text-[#1D4ED8] shrink-0" />
+                          ) : (
+                            <ChevronDown className="w-4 h-4 text-[#64748B] shrink-0" />
+                          )}
+                        </button>
+                        <AnimatePresence>
+                          {isOpen && (
+                            <motion.div
+                              initial={
+                                shouldAnimate
+                                  ? { opacity: 0, height: 0 }
+                                  : false
+                              }
+                              animate={{ opacity: 1, height: 'auto' }}
+                              exit={
+                                shouldAnimate
+                                  ? { opacity: 0, height: 0 }
+                                  : undefined
+                              }
+                              className="overflow-hidden"
+                            >
+                              <p className="px-3.5 pb-3 pt-1 text-xs text-[#334E7B] dark:text-slate-300 leading-relaxed border-t border-[#F1F5F9] dark:border-slate-800">
+                                {item.a}
+                              </p>
+                            </motion.div>
+                          )}
+                        </AnimatePresence>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+
               <div>
                 <h3 className="font-display font-extrabold text-lg text-[#0E2954] dark:text-white mb-2">
-                  Резервная копия данных
+                  Сохранить настройки и задания в файл
                 </h3>
                 <p className="text-xs text-[#475569] dark:text-slate-400 mb-4">
-                  Сохраните домашние задания, чек-лист и настройки оформления в файл JSON или восстановите их на другом устройстве.
+                  Если хотите перенести свои цвета, ссылки и домашние задания на другой телефон или планшет — скачайте файл и загрузите его там.
                 </p>
 
                 <div className="flex flex-wrap items-center gap-3">
@@ -938,7 +1485,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                     className="inline-flex items-center gap-2 px-4 py-2.5 text-xs font-bold bg-[#FFE135] border-2 border-[#0E2954] text-[#0E2954] rounded-xl cursor-pointer"
                   >
                     <Download className="w-4 h-4" />
-                    Скачать копию (JSON)
+                    Скачать копию в файл
                   </motion.button>
 
                   <motion.button
@@ -969,10 +1516,10 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
 
               <div className="pt-5 border-t border-[#E2E8F0] dark:border-slate-800">
                 <h3 className="font-display font-bold text-base text-[#0E2954] dark:text-white mb-1">
-                  Сброс настроек по умолчанию
+                  Вернуть стандартный вид 5М
                 </h3>
                 <p className="text-xs text-[#475569] dark:text-slate-400 mb-3">
-                  Вернёт стандартную тему и оформление Класс 5М, а также очистит список домашних заданий на этом устройстве.
+                  Вернёт стандартные цвета и очистит список ДЗ на этом устройстве (сохранённые вами ссылки останутся).
                 </p>
 
                 {!confirmReset ? (
@@ -982,12 +1529,12 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                     className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold bg-white dark:bg-slate-800 border border-[#FCA5A5] text-[#DC2626] rounded-xl hover:bg-[#FEF2F2] dark:hover:bg-red-950/30 cursor-pointer"
                   >
                     <RotateCcw className="w-3.5 h-3.5" />
-                    Сбросить всё к исходным
+                    Сбросить оформление и ДЗ
                   </button>
                 ) : (
                   <div className="flex flex-wrap items-center gap-2.5 p-3 rounded-2xl bg-[#FEF2F2] dark:bg-red-950/30 border border-[#FCA5A5]">
                     <span className="text-xs font-semibold text-[#991B1B] dark:text-red-300">
-                      Точно сбросить все настройки?
+                      Точно сбросить оформление и ДЗ?
                     </span>
                     <button
                       type="button"
@@ -1011,7 +1558,6 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               </div>
             </motion.div>
           )}
-        </AnimatePresence>
       </PosterFrame>
     </div>
   );
