@@ -51,6 +51,7 @@ import {
   preloadSheetsInBatches,
   saveStudentName,
 } from '../services/gradebookCache';
+import { sanitizeHttpUrl } from '../services/studentAccounts';
 import { filterClass5MSubjects, parseSheetLayout } from '../utils/gradebookParser';
 import {
   buildStudentSubjectRecords,
@@ -575,9 +576,10 @@ export const ScheduleView: React.FC<ScheduleViewProps> = ({
                   const targetSubj =
                     currentLessonSubject ||
                     (nextSlot && todayKey ? schedule[nextSlot.id]?.[todayKey]?.trim() : '');
-                  const joinUrl =
+                  const joinUrl = sanitizeHttpUrl(
                     (targetSubj && settings.subjectLinks[targetSubj]) ||
-                    settings.defaultMeetingUrl;
+                      settings.defaultMeetingUrl
+                  );
                   if (!joinUrl) return null;
                   return (
                     <motion.a
@@ -626,14 +628,17 @@ export const ScheduleView: React.FC<ScheduleViewProps> = ({
 
             {/* Saved Quick Links & Bookmarks (defaultMeetingUrl, subjectLinks, customLinks) */}
             {(() => {
-              const subjectEntries = Object.entries(settings.subjectLinks || {}).filter(
-                ([, url]) => Boolean(url && url.trim())
+              const safeDefaultMeetingUrl = sanitizeHttpUrl(
+                settings.defaultMeetingUrl
               );
-              const customEntries = (settings.customLinks || []).filter((l) =>
-                Boolean(l.url && l.url.trim())
-              );
+              const subjectEntries = Object.entries(settings.subjectLinks || {})
+                .map(([subjName, url]) => [subjName, sanitizeHttpUrl(url)] as const)
+                .filter(([, safeUrl]) => Boolean(safeUrl));
+              const customEntries = (settings.customLinks || [])
+                .map((l) => ({ ...l, safeUrl: sanitizeHttpUrl(l.url) }))
+                .filter((l) => Boolean(l.safeUrl));
               const hasAny =
-                Boolean(settings.defaultMeetingUrl?.trim()) ||
+                Boolean(safeDefaultMeetingUrl) ||
                 subjectEntries.length > 0 ||
                 customEntries.length > 0;
               if (!hasAny) return null;
@@ -643,9 +648,9 @@ export const ScheduleView: React.FC<ScheduleViewProps> = ({
                   <span className="text-[11px] font-bold text-[#475569] dark:text-slate-400 whitespace-nowrap shrink-0">
                     Мои ссылки:
                   </span>
-                  {settings.defaultMeetingUrl?.trim() && (
+                  {safeDefaultMeetingUrl && (
                     <a
-                      href={settings.defaultMeetingUrl.trim()}
+                      href={safeDefaultMeetingUrl}
                       target="_blank"
                       rel="noopener noreferrer"
                       className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-[#FFE135] border-2 border-[#0E2954]/40 text-xs font-extrabold text-[#0E2954] hover:brightness-95 whitespace-nowrap shrink-0"
@@ -654,12 +659,12 @@ export const ScheduleView: React.FC<ScheduleViewProps> = ({
                       Общий урок 5М
                     </a>
                   )}
-                  {subjectEntries.map(([subjName, url]) => {
+                  {subjectEntries.map(([subjName, safeUrl]) => {
                     const st = getSubjectStyle(subjName, settings.subjectColors);
                     return (
                       <a
                         key={`link-${subjName}`}
-                        href={url.trim()}
+                        href={safeUrl}
                         target="_blank"
                         rel="noopener noreferrer"
                         className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-full border-b-2 text-xs font-bold whitespace-nowrap shrink-0 ${st.bg} ${st.text} ${st.border}`}
@@ -672,7 +677,7 @@ export const ScheduleView: React.FC<ScheduleViewProps> = ({
                   {customEntries.map((lnk) => (
                     <a
                       key={lnk.id}
-                      href={lnk.url}
+                      href={lnk.safeUrl}
                       target="_blank"
                       rel="noopener noreferrer"
                       className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-[#E5F6FE] dark:bg-slate-800 border border-[#1D4ED8]/40 dark:border-slate-700 text-xs font-bold text-[#0E2954] dark:text-sky-300 hover:bg-[#BCE8FC] whitespace-nowrap shrink-0"
@@ -1834,17 +1839,21 @@ export const ScheduleView: React.FC<ScheduleViewProps> = ({
                       Сохранить
                     </button>
                   </div>
-                  {lessonLinkDraft.trim() && (
-                    <a
-                      href={lessonLinkDraft.trim()}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-bold bg-[#2BB656] text-white rounded-xl hover:bg-[#239C48] transition-colors"
-                    >
-                      <Video className="w-3.5 h-3.5" />
-                      Подключиться к уроку
-                    </a>
-                  )}
+                  {(() => {
+                    const safeDraftUrl = sanitizeHttpUrl(lessonLinkDraft);
+                    if (!safeDraftUrl) return null;
+                    return (
+                      <a
+                        href={safeDraftUrl}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-bold bg-[#2BB656] text-white rounded-xl hover:bg-[#239C48] transition-colors"
+                      >
+                        <Video className="w-3.5 h-3.5" />
+                        Подключиться к уроку
+                      </a>
+                    );
+                  })()}
                 </div>
 
                 <div className="mt-3 p-3.5 rounded-2xl bg-[#F8FBFE] dark:bg-slate-800 border border-[#DCE8F5] dark:border-slate-700">

@@ -18,10 +18,12 @@ import {
   Plus,
   Printer,
   RotateCcw,
+  ShieldCheck,
   Sliders,
   Sparkles,
   Trash2,
   Upload,
+  UserCheck,
   Users,
   Video,
 } from 'lucide-react';
@@ -40,8 +42,17 @@ import {
   TableDensity,
   ThemeId,
 } from '../data/schoolData';
+import { sanitizeHttpUrl, StudentAccount } from '../services/studentAccounts';
 import { PosterFrame, PosterHeroHeader } from './PosterHeader';
 import { PWAInstallSettingsCard } from './PWAInstallBanner';
+import { StudentAccountShelf } from './StudentAccountShelf';
+
+export type SettingsShelf =
+  | 'appearance'
+  | 'school'
+  | 'links'
+  | 'account'
+  | 'backup';
 
 interface SettingsViewProps {
   settings: AppSettings;
@@ -53,9 +64,15 @@ interface SettingsViewProps {
   onNavigateTab?: (
     tab: 'schedule' | 'homework' | 'gradebook' | 'leaderboard'
   ) => void;
+  activeAccount?: StudentAccount | null;
+  onAccountUnlocked?: (account: StudentAccount) => void;
+  onAccountUpdated?: (updated: StudentAccount) => void;
+  onLockAccount?: () => void;
+  onAccountDeleted?: () => void;
+  requestedShelf?: SettingsShelf | null;
+  onClearRequestedShelf?: () => void;
 }
 
-type SettingsShelf = 'appearance' | 'school' | 'links' | 'backup';
 type HelpAudience = 'student' | 'parent';
 
 const SETTINGS_SHELVES: Array<{
@@ -66,6 +83,7 @@ const SETTINGS_SHELVES: Array<{
   { id: 'appearance', label: 'Цвета и вид', Icon: Palette },
   { id: 'school', label: 'Учёба и анимации', Icon: Sparkles },
   { id: 'links', label: 'Ссылки на уроки', Icon: Video },
+  { id: 'account', label: 'Мой аккаунт', Icon: UserCheck },
   { id: 'backup', label: 'Помощь и копия', Icon: HelpCircle },
 ];
 
@@ -116,7 +134,7 @@ const HELP_STEPS: Record<
       shortTitle: '3. Мои оценки',
       title: 'Электронный журнал, «Мой дневник» и расчёт балла',
       description:
-        'Журнал автоматически загружает оценки класса 5М из Google Таблицы. Выберите своё имя в выпадающем списке один раз — приложение запомнит вас.',
+        'Журнал автоматически загружает оценки класса 5М из Google Таблицы без паролей. Выберите своё имя в выпадающем списке один раз — приложение запомнит вас.',
       tips: [
         'Вкладка «Мой дневник» собирает все ваши предметы и оценки на одном экране.',
         'Кнопка «Что если получу...» помогает посчитать, как изменится средний балл после новой оценки.',
@@ -141,17 +159,17 @@ const HELP_STEPS: Record<
     },
     {
       id: 'step-links',
-      shortTitle: '5. Ссылки и цвета',
-      title: 'Свои ссылки на Zoom/Meet и оформление',
+      shortTitle: '5. Мой аккаунт',
+      title: 'Личный локальный аккаунт, ссылки и оформление',
       description:
-        'Если у класса 5М изменилась ссылка на видеоурок или вы хотите добавить ссылки на учебники — укажите их во вкладке «Ссылки на уроки».',
+        'Во вкладке «Мой аккаунт» вы можете выбрать себя из класса 5М и защитить личные ДЗ, ссылки и цвета секретным кодом, чтобы другие ученики не зашли.',
       tips: [
-        'Нажмите «Сделать мои ссылки по умолчанию», чтобы закрепить их навсегда на этом устройстве.',
-        'Во вкладке «Цвета и вид» можно выбрать светлую или тёмную тему и форму карточек.',
-        'Все изменения применяются сразу — перезагружать страницу не нужно.',
+        'Нажмите «Выйти / Сменить ученика» во вкладке «Мой аккаунт», когда заканчиваете работу на общем устройстве.',
+        'Во вкладке «Ссылки на уроки» закрепите общую или предметные ссылки Zoom/Meet.',
+        'Во вкладке «Цвета и вид» можно выбрать светлую или тёмную тему.',
       ],
-      actionLabel: 'Настроить ссылки',
-      targetShelf: 'links',
+      actionLabel: 'Открыть Мой аккаунт',
+      targetShelf: 'account',
     },
   ],
   parent: [
@@ -216,8 +234,8 @@ const HELP_STEPS: Record<
 const HELP_FAQ: Array<{ id: string; q: string; a: string }> = [
   {
     id: 'faq-login',
-    q: 'Нужно ли регистрироваться или вводить пароль?',
-    a: 'Нет. Для учеников и родителей всё открывается сразу и без пароля. Кнопка «Вход для учителя» внутри Журнала нужна только преподавателям, чтобы ставить оценки в Google Таблицу.',
+    q: 'Нужно ли вводить пароль для Журнала и зачем вкладка «Мой аккаунт»?',
+    a: 'Расписание, Журнал и Топ класса всегда открываются сразу и без паролей. Вкладка «Мой аккаунт» в Настройках нужна по желанию: вы выбираете себя из списка 5М и ставите свой личный секретный код, чтобы другие ученики на этом же телефоне или компьютере не могли зайти в ваши ДЗ и личные настройки.',
   },
   {
     id: 'faq-lock',
@@ -244,6 +262,13 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   onImportBackup,
   onSaveLinksAsDefault,
   onNavigateTab,
+  activeAccount,
+  onAccountUnlocked,
+  onAccountUpdated,
+  onLockAccount,
+  onAccountDeleted,
+  requestedShelf,
+  onClearRequestedShelf,
 }) => {
   const prefersReduced = useReducedMotion();
   const effectiveIntensity: AnimationIntensity =
@@ -253,7 +278,17 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   const shouldAnimate = effectiveIntensity !== 'off';
   const activeTheme = APP_THEMES[settings.theme] || APP_THEMES.sunny;
 
-  const [activeShelf, setActiveShelf] = useState<SettingsShelf>('appearance');
+  const [activeShelf, setActiveShelf] = useState<SettingsShelf>(
+    requestedShelf || 'appearance'
+  );
+
+  React.useEffect(() => {
+    if (requestedShelf) {
+      setActiveShelf(requestedShelf);
+      onClearRequestedShelf?.();
+    }
+  }, [requestedShelf, onClearRequestedShelf]);
+
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const savedTimerRef = useRef<number | null>(null);
   const [savedToast, setSavedToast] = useState(false);
@@ -347,6 +382,16 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                 </motion.span>
               )}
             </AnimatePresence>
+            {activeAccount && (
+              <button
+                type="button"
+                onClick={() => setActiveShelf('account')}
+                className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-extrabold rounded-xl bg-[#DCFCE7] dark:bg-emerald-950/60 border border-[#2BB656]/50 text-[#166534] dark:text-emerald-300 whitespace-nowrap shrink-0 cursor-pointer"
+              >
+                <ShieldCheck className="w-3.5 h-3.5" />
+                {activeAccount.displayName}
+              </button>
+            )}
             <motion.button
               type="button"
               whileHover={shouldAnimate ? { scale: 1.03 } : undefined}
@@ -374,16 +419,22 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           </div>
         </div>
 
-        {/* Organized Shelf Switcher Tabs */}
-        <div className="mt-5 grid grid-cols-2 sm:grid-cols-4 gap-2 p-1.5 bg-[#F1F5F9] dark:bg-slate-800/80 rounded-2xl">
-          {SETTINGS_SHELVES.map(({ id, label, Icon }) => {
+        {/* Organized Shelf Switcher Tabs (balanced rows on mobile, tablet, desktop) */}
+        <div className="mt-5 grid grid-cols-2 sm:grid-cols-6 lg:grid-cols-5 gap-2 p-1.5 bg-[#F1F5F9] dark:bg-slate-800/80 rounded-2xl">
+          {SETTINGS_SHELVES.map(({ id, label, Icon }, idx) => {
             const isActive = activeShelf === id;
+            const spanClass =
+              idx < 3
+                ? 'col-span-1 sm:col-span-2 lg:col-span-1'
+                : idx === 3
+                ? 'col-span-1 sm:col-span-3 lg:col-span-1'
+                : 'col-span-2 sm:col-span-3 lg:col-span-1';
             return (
               <button
                 key={id}
                 type="button"
                 onClick={() => setActiveShelf(id)}
-                className={`relative flex items-center justify-center gap-2 py-2.5 px-2.5 rounded-xl text-xs sm:text-sm font-bold transition-colors cursor-pointer ${
+                className={`${spanClass} relative flex items-center justify-center gap-1.5 py-2.5 px-2.5 rounded-xl text-xs sm:text-sm font-bold transition-colors cursor-pointer ${
                   isActive
                     ? 'bg-[#FFE135] text-[#0E2954] border border-[#0E2954]/25 shadow-xs'
                     : 'text-[#475569] dark:text-slate-300 hover:text-[#0E2954] dark:hover:text-white'
@@ -1187,7 +1238,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                         className="flex items-center justify-between gap-2 px-3.5 py-2.5 rounded-xl bg-[#F8FBFE] dark:bg-slate-800 border border-[#DCE8F5] dark:border-slate-700"
                       >
                         <a
-                          href={lnk.url}
+                          href={sanitizeHttpUrl(lnk.url) || '#'}
                           target="_blank"
                           rel="noopener noreferrer"
                           className="inline-flex items-center gap-2 text-xs font-bold text-[#1D4ED8] dark:text-sky-300 hover:underline min-w-0 truncate"
@@ -1240,13 +1291,15 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                       const formattedUrl = /^https?:\/\//i.test(rawUrl)
                         ? rawUrl
                         : `https://${rawUrl}`;
+                      const safeUrl = sanitizeHttpUrl(formattedUrl);
+                      if (!safeUrl) return;
                       applySetting({
                         customLinks: [
                           ...(settings.customLinks || []),
                           {
                             id: `lnk-${Date.now()}`,
                             title: newCustomTitle.trim(),
-                            url: formattedUrl,
+                            url: safeUrl,
                           },
                         ],
                       });
@@ -1260,6 +1313,23 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                   </button>
                 </div>
               </div>
+            </motion.div>
+          )}
+
+          {activeShelf === 'account' && (
+            <motion.div
+              key="shelf-account"
+              initial={shouldAnimate ? { opacity: 0, y: 6 } : false}
+              animate={{ opacity: 1, y: 0 }}
+              transition={{ duration: 0.16 }}
+            >
+              <StudentAccountShelf
+                activeAccount={activeAccount ?? null}
+                onAccountUnlocked={(acc) => onAccountUnlocked?.(acc)}
+                onAccountUpdated={(acc) => onAccountUpdated?.(acc)}
+                onLockAccount={() => onLockAccount?.()}
+                onAccountDeleted={() => onAccountDeleted?.()}
+              />
             </motion.div>
           )}
 
