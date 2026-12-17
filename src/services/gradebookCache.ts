@@ -15,39 +15,6 @@ export const MY_NAME_STORAGE_KEY = 'atfal_5m_my_name_v1';
 export const SHEET_URL_STORAGE_KEY = 'atfal_5m_sheet_url_v1';
 export const MY_NAME_SYNC_EVENT = 'atfal_5m_my_name_changed';
 
-let activeStudentAccountId: string | null = null;
-
-function getStudentNameStorageKey(): string {
-  return activeStudentAccountId
-    ? `atfal_5m_acc_${activeStudentAccountId}_my_name`
-    : MY_NAME_STORAGE_KEY;
-}
-
-export function setActiveStudentAccountScope(
-  accountId: string | null,
-  fallbackStudentName?: string
-): void {
-  activeStudentAccountId = accountId;
-  if (accountId && fallbackStudentName) {
-    try {
-      const key = getStudentNameStorageKey();
-      if (!localStorage.getItem(key)) {
-        localStorage.setItem(key, fallbackStudentName);
-      }
-    } catch {
-      // Ignore storage errors
-    }
-  }
-  const currentName = loadSavedStudentName();
-  try {
-    window.dispatchEvent(
-      new CustomEvent(MY_NAME_SYNC_EVENT, { detail: { name: currentName } })
-    );
-  } catch {
-    // Ignore dispatch errors
-  }
-}
-
 export interface SavedSheetConfig {
   url: string;
   spreadsheetId: string;
@@ -79,7 +46,7 @@ export function loadSavedSheetConfig(): SavedSheetConfig {
 
 export function loadSavedStudentName(): string {
   try {
-    return localStorage.getItem(getStudentNameStorageKey()) || '';
+    return localStorage.getItem(MY_NAME_STORAGE_KEY) || '';
   } catch {
     return '';
   }
@@ -87,11 +54,10 @@ export function loadSavedStudentName(): string {
 
 export function saveStudentName(name: string): void {
   try {
-    const key = getStudentNameStorageKey();
     if (name) {
-      localStorage.setItem(key, name);
+      localStorage.setItem(MY_NAME_STORAGE_KEY, name);
     } else {
-      localStorage.removeItem(key);
+      localStorage.removeItem(MY_NAME_STORAGE_KEY);
     }
     window.dispatchEvent(
       new CustomEvent(MY_NAME_SYNC_EVENT, { detail: { name } })

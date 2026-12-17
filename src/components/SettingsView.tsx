@@ -18,12 +18,10 @@ import {
   Plus,
   Printer,
   RotateCcw,
-  ShieldCheck,
   Sliders,
   Sparkles,
   Trash2,
   Upload,
-  UserCheck,
   Users,
   Video,
 } from 'lucide-react';
@@ -42,17 +40,11 @@ import {
   TableDensity,
   ThemeId,
 } from '../data/schoolData';
-import { sanitizeHttpUrl, StudentAccount } from '../services/studentAccounts';
+import { sanitizeHttpUrl } from '../utils/urlSafety';
 import { PosterFrame, PosterHeroHeader } from './PosterHeader';
 import { PWAInstallSettingsCard } from './PWAInstallBanner';
-import { StudentAccountShelf } from './StudentAccountShelf';
 
-export type SettingsShelf =
-  | 'appearance'
-  | 'school'
-  | 'links'
-  | 'account'
-  | 'backup';
+export type SettingsShelf = 'appearance' | 'school' | 'links' | 'backup';
 
 interface SettingsViewProps {
   settings: AppSettings;
@@ -62,15 +54,8 @@ interface SettingsViewProps {
   onImportBackup: (jsonText: string) => boolean;
   onSaveLinksAsDefault?: () => void;
   onNavigateTab?: (
-    tab: 'schedule' | 'homework' | 'gradebook' | 'leaderboard'
+    tab: 'schedule' | 'homework' | 'gradebook' | 'leaderboard' | 'chat'
   ) => void;
-  activeAccount?: StudentAccount | null;
-  onAccountUnlocked?: (account: StudentAccount) => void;
-  onAccountUpdated?: (updated: StudentAccount) => void;
-  onLockAccount?: () => void;
-  onAccountDeleted?: () => void;
-  requestedShelf?: SettingsShelf | null;
-  onClearRequestedShelf?: () => void;
 }
 
 type HelpAudience = 'student' | 'parent';
@@ -83,7 +68,6 @@ const SETTINGS_SHELVES: Array<{
   { id: 'appearance', label: 'Цвета и вид', Icon: Palette },
   { id: 'school', label: 'Учёба и анимации', Icon: Sparkles },
   { id: 'links', label: 'Ссылки на уроки', Icon: Video },
-  { id: 'account', label: 'Мой аккаунт', Icon: UserCheck },
   { id: 'backup', label: 'Помощь и копия', Icon: HelpCircle },
 ];
 
@@ -96,7 +80,7 @@ const HELP_STEPS: Record<
     description: string;
     tips: string[];
     actionLabel: string;
-    targetTab?: 'schedule' | 'homework' | 'gradebook' | 'leaderboard';
+    targetTab?: 'schedule' | 'homework' | 'gradebook' | 'leaderboard' | 'chat';
     targetShelf?: SettingsShelf;
   }>
 > = {
@@ -144,32 +128,31 @@ const HELP_STEPS: Record<
       targetTab: 'gradebook',
     },
     {
-      id: 'step-leaderboard',
-      shortTitle: '4. Топ класса 5М',
-      title: 'Таблица лидеров и топ по определённым урокам',
+      id: 'step-chat',
+      shortTitle: '4. Чат класса 5М',
+      title: 'Общий чат, личка с устазами и голосовые сообщения',
       description:
-        'Во вкладке «Топ класса» виден рейтинг учеников 5М по оценкам и выполнению домашних заданий — как по всем предметам сразу, так и по одному выбранному уроку.',
+        'Во вкладке «Чат» доступны общий чат класса 5М, личная переписка с устазами и объявления. Почта и телефон не нужны — выберите своё имя и введите свой личный пароль.',
       tips: [
-        'Нажмите на предмет (например, «Математика») или включите выбор нескольких уроков для отдельного топа.',
-        'Переключатель «Скрыть фамилии» прячет чужие фамилии до одной буквы.',
-        'Нажав на любую строку, можно выбрать себя и увидеть сколько позиций осталось до Топ-3.',
+        'В «Общем чате» переписываются и ученики, и устазы — видны все прошлые сообщения и голосовые.',
+        'Чтобы отправлять текстовые и голосовые сообщения, сначала войдите в свой аккаунт ученика.',
+        'В «Личке с устазом» переписка видна только вам и устазам.',
       ],
-      actionLabel: 'Открыть Топ класса',
-      targetTab: 'leaderboard',
+      actionLabel: 'Открыть Чат',
+      targetTab: 'chat',
     },
     {
       id: 'step-links',
-      shortTitle: '5. Мой аккаунт',
-      title: 'Личный локальный аккаунт, ссылки и оформление',
+      shortTitle: '5. Ссылки и цвета',
+      title: 'Ссылки на уроки и цвета оформления',
       description:
-        'Во вкладке «Мой аккаунт» вы можете выбрать себя из класса 5М и защитить личные ДЗ, ссылки и цвета секретным кодом, чтобы другие ученики не зашли.',
+        'Во вкладке «Ссылки на уроки» закрепите общую или предметные ссылки Zoom/Meet, а во вкладке «Цвета и вид» выберите удобную тему.',
       tips: [
-        'Нажмите «Выйти / Сменить ученика» во вкладке «Мой аккаунт», когда заканчиваете работу на общем устройстве.',
-        'Во вкладке «Ссылки на уроки» закрепите общую или предметные ссылки Zoom/Meet.',
-        'Во вкладке «Цвета и вид» можно выбрать светлую или тёмную тему.',
+        'Во вкладке «Ссылки на уроки» нажмите «Сделать мои ссылки по умолчанию», чтобы адреса сохранились даже после сброса.',
+        'Во вкладке «Цвета и вид» можно включить тёмную тему или крупный шрифт.',
       ],
-      actionLabel: 'Открыть Мой аккаунт',
-      targetShelf: 'account',
+      actionLabel: 'Настроить ссылки',
+      targetShelf: 'links',
     },
   ],
   parent: [
@@ -234,8 +217,8 @@ const HELP_STEPS: Record<
 const HELP_FAQ: Array<{ id: string; q: string; a: string }> = [
   {
     id: 'faq-login',
-    q: 'Нужно ли вводить пароль для Журнала и зачем вкладка «Мой аккаунт»?',
-    a: 'Расписание, Журнал и Топ класса всегда открываются сразу и без паролей. Вкладка «Мой аккаунт» в Настройках нужна по желанию: вы выбираете себя из списка 5М и ставите свой личный секретный код, чтобы другие ученики на этом же телефоне или компьютере не могли зайти в ваши ДЗ и личные настройки.',
+    q: 'Нужно ли указывать почту или телефон для Журнала и Чата?',
+    a: 'Нет! Ни почта, ни номер телефона не нужны. Расписание, ДЗ и Журнал открываются сразу. Для отправки текстовых и голосовых сообщений в Чате каждый ученик 5М входит под своим именем и личным лёгким паролем.',
   },
   {
     id: 'faq-lock',
@@ -262,13 +245,6 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   onImportBackup,
   onSaveLinksAsDefault,
   onNavigateTab,
-  activeAccount,
-  onAccountUnlocked,
-  onAccountUpdated,
-  onLockAccount,
-  onAccountDeleted,
-  requestedShelf,
-  onClearRequestedShelf,
 }) => {
   const prefersReduced = useReducedMotion();
   const effectiveIntensity: AnimationIntensity =
@@ -278,16 +254,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   const shouldAnimate = effectiveIntensity !== 'off';
   const activeTheme = APP_THEMES[settings.theme] || APP_THEMES.sunny;
 
-  const [activeShelf, setActiveShelf] = useState<SettingsShelf>(
-    requestedShelf || 'appearance'
-  );
-
-  React.useEffect(() => {
-    if (requestedShelf) {
-      setActiveShelf(requestedShelf);
-      onClearRequestedShelf?.();
-    }
-  }, [requestedShelf, onClearRequestedShelf]);
+  const [activeShelf, setActiveShelf] = useState<SettingsShelf>('appearance');
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const savedTimerRef = useRef<number | null>(null);
@@ -382,16 +349,6 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                 </motion.span>
               )}
             </AnimatePresence>
-            {activeAccount && (
-              <button
-                type="button"
-                onClick={() => setActiveShelf('account')}
-                className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-extrabold rounded-xl bg-[#DCFCE7] dark:bg-emerald-950/60 border border-[#2BB656]/50 text-[#166534] dark:text-emerald-300 whitespace-nowrap shrink-0 cursor-pointer"
-              >
-                <ShieldCheck className="w-3.5 h-3.5" />
-                {activeAccount.displayName}
-              </button>
-            )}
             <motion.button
               type="button"
               whileHover={shouldAnimate ? { scale: 1.03 } : undefined}
@@ -419,22 +376,16 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           </div>
         </div>
 
-        {/* Organized Shelf Switcher Tabs (balanced rows on mobile, tablet, desktop) */}
-        <div className="mt-5 grid grid-cols-2 sm:grid-cols-6 lg:grid-cols-5 gap-2 p-1.5 bg-[#F1F5F9] dark:bg-slate-800/80 rounded-2xl">
-          {SETTINGS_SHELVES.map(({ id, label, Icon }, idx) => {
+        {/* Organized Shelf Switcher Tabs (4 balanced shelves) */}
+        <div className="mt-5 grid grid-cols-2 lg:grid-cols-4 gap-2 p-1.5 bg-[#F1F5F9] dark:bg-slate-800/80 rounded-2xl">
+          {SETTINGS_SHELVES.map(({ id, label, Icon }) => {
             const isActive = activeShelf === id;
-            const spanClass =
-              idx < 3
-                ? 'col-span-1 sm:col-span-2 lg:col-span-1'
-                : idx === 3
-                ? 'col-span-1 sm:col-span-3 lg:col-span-1'
-                : 'col-span-2 sm:col-span-3 lg:col-span-1';
             return (
               <button
                 key={id}
                 type="button"
                 onClick={() => setActiveShelf(id)}
-                className={`${spanClass} relative flex items-center justify-center gap-1.5 py-2.5 px-2.5 rounded-xl text-xs sm:text-sm font-bold transition-colors cursor-pointer ${
+                className={`relative flex items-center justify-center gap-1.5 py-2.5 px-2.5 rounded-xl text-xs sm:text-sm font-bold transition-colors cursor-pointer ${
                   isActive
                     ? 'bg-[#FFE135] text-[#0E2954] border border-[#0E2954]/25 shadow-xs'
                     : 'text-[#475569] dark:text-slate-300 hover:text-[#0E2954] dark:hover:text-white'
@@ -1313,23 +1264,6 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                   </button>
                 </div>
               </div>
-            </motion.div>
-          )}
-
-          {activeShelf === 'account' && (
-            <motion.div
-              key="shelf-account"
-              initial={shouldAnimate ? { opacity: 0, y: 6 } : false}
-              animate={{ opacity: 1, y: 0 }}
-              transition={{ duration: 0.16 }}
-            >
-              <StudentAccountShelf
-                activeAccount={activeAccount ?? null}
-                onAccountUnlocked={(acc) => onAccountUnlocked?.(acc)}
-                onAccountUpdated={(acc) => onAccountUpdated?.(acc)}
-                onLockAccount={() => onLockAccount?.()}
-                onAccountDeleted={() => onAccountDeleted?.()}
-              />
             </motion.div>
           )}
 

@@ -2,6 +2,7 @@ const ALLOWED_HOSTS = new Set([
   'docs.google.com',
   'google.com',
   'www.google.com',
+  'docs.googleusercontent.com',
 ]);
 
 export async function onRequestGet(context: {

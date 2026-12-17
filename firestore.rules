@@ -1,0 +1,544 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Pillar 1: Global Default-Deny Catch-All
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // --- Global Helpers ---
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isValidSha256Hex(val) {
+      return val is string && val.size() == 64 && val.matches('^[a-f0-9]{64}$');
+    }
+
+    function isValidStudentAccountId(accountId) {
+      return accountId is string && accountId.matches('^stu_(0[1-9]|1[0-4])$');
+    }
+
+    function studentPassVerifier(accountId) {
+      return {
+        'stu_01': '046e3c464093deef87a6408fa0962703e98b3ac168274a0b10e9e1ec5785ec8f',
+        'stu_02': '992136251a50d742a1b5b5c489d68d2ece66e804b2009b004491513d249abfa1',
+        'stu_03': 'e1bae4370f95ecc83fa41d478c459ec950d9482c41ce0d7801b273a0be5032f7',
+        'stu_04': '1c08ed3fa23ddb56a8b6a09565fd2e3ea5c5cb3b844d47e7c5e840db665910e7',
+        'stu_05': 'c298eb1725a373f4aef91928b346c1f325e797811b37799eb40076cdabe2abe5',
+        'stu_06': '04cf9307035f02a3338142f49e6a2d065111568875656f627b3736a087c622b2',
+        'stu_07': 'fa892b63f02e03c8e8fcacb8e0b6220b622f900282bfe579d546202260c82f7a',
+        'stu_08': 'a4c4b844a16eef1403e567de30648bf6386edea8dda62f0c2903ed6ce2a6b08a',
+        'stu_09': '10ba3de1ad61d8321c4edb48d55b9c9e318901dd9911f947c360e5fb59381034',
+        'stu_10': 'b7f0ea42d45e4de83a1555aba125eec86ffb07a7f9c1e73123e05c87c69d211d',
+        'stu_11': 'ebcc4c19e4e610a1ba70eee7cd2bed3300b743f8a9192f840de2f81fe86e1f9a',
+        'stu_12': '80b03309f795db3899615169c69d7dfa4d96958417c4d2fbad76e01b64c99541',
+        'stu_13': '8b449e6793781f19864b0850bd2b73553cf6ef91557e3dce7d57b391f5fd7fe4',
+        'stu_14': '86095af7e30f7806451e6b6bd2f406fab5f5518318d7af3ed6fd591369cfbca3'
+      }.get(accountId, '');
+    }
+
+    function studentOfficialName(accountId) {
+      return {
+        'stu_01': 'Абдулхаев Камиль',
+        'stu_02': 'Баротов Хамза',
+        'stu_03': 'Гинятуллин Хасан',
+        'stu_04': 'Дышеков Ибрагим',
+        'stu_05': 'Ирназаров Амин',
+        'stu_06': 'Исрафилов Эмир',
+        'stu_07': 'Мингалимов Карим',
+        'stu_08': 'Ремиханов Салих',
+        'stu_09': 'Санжаров Муслим',
+        'stu_10': 'Саркисян Малик',
+        'stu_11': 'Султанов Руслан',
+        'stu_12': 'Султанов Юнус',
+        'stu_13': 'Уразов Махди',
+        'stu_14': 'Фаваризов Халид'
+      }.get(accountId, '');
+    }
+
+    function isUstaz() {
+      return isSignedIn()
+        && exists(/databases/$(database)/documents/ustaz_members/$(request.auth.uid))
+        && get(/databases/$(database)/documents/ustaz_members/$(request.auth.uid)).data.role == 'ustaz';
+    }
+
+    function ustazDisplayName() {
+      return get(/databases/$(database)/documents/ustaz_members/$(request.auth.uid)).data.displayName;
+    }
+
+    function isStudentLoggedIn() {
+      return isSignedIn()
+        && exists(/databases/$(database)/documents/student_sessions/$(request.auth.uid))
+        && get(/databases/$(database)/documents/student_sessions/$(request.auth.uid)).data.role == 'student'
+        && isValidStudentAccountId(get(/databases/$(database)/documents/student_sessions/$(request.auth.uid)).data.accountId);
+    }
+
+    function studentAccountId() {
+      return get(/databases/$(database)/documents/student_sessions/$(request.auth.uid)).data.accountId;
+    }
+
+    function studentDisplayName() {
+      return get(/databases/$(database)/documents/student_sessions/$(request.auth.uid)).data.studentName;
+    }
+
+    // --- Validation Blueprints (Anti-Update-Gap) ---
+    function isValidUstazRoster(data) {
+      return data.keys().hasAll(['ustazNames', 'updatedAt'])
+        && data.keys().hasOnly(['ustazNames', 'updatedAt'])
+        && data.ustazNames is list
+        && data.ustazNames.size() >= 1
+        && data.ustazNames.size() <= 15
+        && data.ustazNames[0] is string
+        && data.ustazNames[0].size() >= 1
+        && data.ustazNames[0].size() <= 60
+        && data.updatedAt == request.time;
+    }
+
+    function isValidUstazVerification(data, uid) {
+      return data.keys().hasAll(['uid', 'verifier', 'createdAt'])
+        && data.keys().hasOnly(['uid', 'verifier', 'createdAt'])
+        && isValidId(data.uid)
+        && data.uid == uid
+        && data.uid == request.auth.uid
+        && isValidSha256Hex(data.verifier)
+        && data.createdAt == request.time;
+    }
+
+    function isValidUstazMember(data, uid) {
+      return data.keys().hasAll(['uid', 'displayName', 'role', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['uid', 'displayName', 'role', 'createdAt', 'updatedAt'])
+        && isValidId(data.uid)
+        && data.uid == uid
+        && data.uid == request.auth.uid
+        && data.displayName is string
+        && data.displayName.size() >= 2
+        && data.displayName.size() <= 60
+        && data.role == 'ustaz'
+        && data.createdAt is timestamp
+        && data.updatedAt == request.time;
+    }
+
+    function isValidStudentVerification(data, uid) {
+      return data.keys().hasAll(['uid', 'accountId', 'verifier', 'createdAt'])
+        && data.keys().hasOnly(['uid', 'accountId', 'verifier', 'createdAt'])
+        && isValidId(data.uid)
+        && data.uid == uid
+        && data.uid == request.auth.uid
+        && isValidStudentAccountId(data.accountId)
+        && isValidSha256Hex(data.verifier)
+        && data.createdAt == request.time;
+    }
+
+    function isValidStudentSession(data, uid) {
+      return data.keys().hasAll(['uid', 'accountId', 'studentName', 'role', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['uid', 'accountId', 'studentName', 'role', 'createdAt', 'updatedAt'])
+        && isValidId(data.uid)
+        && data.uid == uid
+        && data.uid == request.auth.uid
+        && isValidStudentAccountId(data.accountId)
+        && data.studentName is string
+        && data.studentName.size() >= 2
+        && data.studentName.size() <= 60
+        && data.role == 'student'
+        && data.createdAt is timestamp
+        && data.updatedAt == request.time;
+    }
+
+    function isValidVoiceFields(data) {
+      return (
+        !data.keys().hasAny(['audioDataUrl', 'audioDurationSec'])
+        && data.text is string
+        && data.text.size() >= 1
+        && data.text.size() <= 1500
+      ) || (
+        data.keys().hasAll(['audioDataUrl', 'audioDurationSec'])
+        && data.audioDataUrl is string
+        && data.audioDataUrl.size() >= 30
+        && data.audioDataUrl.size() <= 260000
+        && data.audioDataUrl.matches('^data:audio/(webm|ogg|mp4|mpeg|aac|wav|x-m4a)([;][ a-zA-Z0-9_=+.,\\-]+)*;base64,[A-Za-z0-9+/=]+$')
+        && data.audioDurationSec is int
+        && data.audioDurationSec >= 1
+        && data.audioDurationSec <= 60
+        && data.text is string
+        && data.text.size() <= 1500
+      );
+    }
+
+    function isValidBroadcastMessage(data) {
+      return data.keys().hasAll(['scope', 'senderRole', 'senderUid', 'senderName', 'text', 'createdAt'])
+        && data.keys().hasOnly(['scope', 'senderRole', 'senderUid', 'senderName', 'text', 'createdAt', 'audioDataUrl', 'audioDurationSec'])
+        && data.scope == 'broadcast'
+        && data.senderRole == 'ustaz'
+        && isValidId(data.senderUid)
+        && data.senderUid == request.auth.uid
+        && data.senderName is string
+        && data.senderName.size() >= 1
+        && data.senderName.size() <= 60
+        && isValidVoiceFields(data)
+        && data.createdAt == request.time;
+    }
+
+    function isValidGeneralMessage(data) {
+      return data.keys().hasAll(['scope', 'senderRole', 'senderAccountId', 'senderUid', 'senderName', 'text', 'createdAt'])
+        && data.keys().hasOnly(['scope', 'senderRole', 'senderAccountId', 'senderUid', 'senderName', 'text', 'createdAt', 'audioDataUrl', 'audioDurationSec'])
+        && data.scope == 'general'
+        && data.senderRole in ['student', 'ustaz']
+        && isValidId(data.senderAccountId)
+        && data.senderAccountId.size() >= 3
+        && data.senderAccountId.size() <= 16
+        && isValidId(data.senderUid)
+        && data.senderUid == request.auth.uid
+        && data.senderName is string
+        && data.senderName.size() >= 1
+        && data.senderName.size() <= 60
+        && isValidVoiceFields(data)
+        && data.createdAt == request.time;
+    }
+
+    function isValidStudentThread(data, accountId) {
+      return data.keys().hasAll([
+          'studentUid',
+          'studentName',
+          'lastMessagePreview',
+          'lastSenderRole',
+          'unreadForUstaz',
+          'unreadForStudent',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'studentUid',
+          'studentName',
+          'lastMessagePreview',
+          'lastSenderRole',
+          'unreadForUstaz',
+          'unreadForStudent',
+          'createdAt',
+          'updatedAt'
+        ])
+        && isValidStudentAccountId(data.studentUid)
+        && data.studentUid == accountId
+        && data.studentName is string
+        && data.studentName.size() >= 1
+        && data.studentName.size() <= 60
+        && data.lastMessagePreview is string
+        && data.lastMessagePreview.size() <= 160
+        && data.lastSenderRole in ['student', 'ustaz']
+        && data.unreadForUstaz is bool
+        && data.unreadForStudent is bool
+        && data.createdAt is timestamp
+        && data.updatedAt == request.time;
+    }
+
+    function isValidDirectMessage(data, accountId) {
+      return data.keys().hasAll([
+          'studentUid',
+          'studentName',
+          'ustazName',
+          'senderRole',
+          'senderUid',
+          'senderName',
+          'text',
+          'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'studentUid',
+          'studentName',
+          'ustazName',
+          'senderRole',
+          'senderUid',
+          'senderName',
+          'text',
+          'createdAt',
+          'audioDataUrl',
+          'audioDurationSec'
+        ])
+        && isValidStudentAccountId(data.studentUid)
+        && data.studentUid == accountId
+        && data.studentName is string
+        && data.studentName.size() >= 1
+        && data.studentName.size() <= 60
+        && data.ustazName is string
+        && data.ustazName.size() >= 1
+        && data.ustazName.size() <= 60
+        && data.senderRole in ['student', 'ustaz']
+        && isValidId(data.senderUid)
+        && data.senderUid == request.auth.uid
+        && data.senderName is string
+        && data.senderName.size() >= 1
+        && data.senderName.size() <= 60
+        && isValidVoiceFields(data)
+        && data.createdAt == request.time;
+    }
+
+    // --- Connection Check Document (getDocFromServer) ---
+    match /test/connection {
+      allow get: if isSignedIn();
+      allow list, write: if false;
+    }
+
+    // --- Chat Config (Locked: Fixed Server-Side Ustaz Password Verifier) ---
+    function ustazPassVerifier() {
+      return '0731dc02097a235b3af77dbf279aead6d14f28c79bf7410ed748f5e39a3657e5';
+    }
+
+    match /chat_config/status {
+      allow read, write: if false;
+    }
+
+    match /chat_config/secret {
+      allow read, write: if false;
+    }
+
+    match /chat_config/roster {
+      allow get: if isSignedIn();
+      allow list: if false;
+      allow create: if isSignedIn()
+        && isValidUstazRoster(incoming())
+        && (isUstaz() || existsAfter(/databases/$(database)/documents/ustaz_members/$(request.auth.uid)));
+      allow update: if isUstaz()
+        && isValidUstazRoster(incoming())
+        && incoming().diff(existing()).affectedKeys().hasOnly(['ustazNames', 'updatedAt']);
+      allow delete: if false;
+    }
+
+    // --- Write-Only Ustaz Password Verification ---
+    match /ustaz_verifications/{uid} {
+      allow get, list: if false;
+      allow create: if isSignedIn()
+        && isValidId(uid)
+        && uid == request.auth.uid
+        && isValidUstazVerification(incoming(), uid)
+        && incoming().verifier == ustazPassVerifier();
+      allow update: if isSignedIn()
+        && isValidId(uid)
+        && uid == request.auth.uid
+        && isValidUstazVerification(incoming(), uid)
+        && incoming().verifier == ustazPassVerifier()
+        && incoming().diff(existing()).affectedKeys().hasOnly(['uid', 'verifier', 'createdAt']);
+      allow delete: if isSignedIn() && isValidId(uid) && uid == request.auth.uid;
+    }
+
+    // --- Verified Ustaz Members ---
+    match /ustaz_members/{uid} {
+      allow get: if isSignedIn() && isValidId(uid) && (uid == request.auth.uid || isUstaz());
+      allow list: if isSignedIn() && (resource.data.uid == request.auth.uid || isUstaz());
+      allow create: if isSignedIn()
+        && isValidId(uid)
+        && uid == request.auth.uid
+        && isValidUstazMember(incoming(), uid)
+        && incoming().createdAt == request.time
+        && existsAfter(/databases/$(database)/documents/ustaz_verifications/$(uid));
+      allow update: if isUstaz()
+        && isValidId(uid)
+        && uid == request.auth.uid
+        && isValidUstazMember(incoming(), uid)
+        && incoming().uid == existing().uid
+        && incoming().role == existing().role
+        && incoming().createdAt == existing().createdAt
+        && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'updatedAt']);
+      allow delete: if isSignedIn() && isValidId(uid) && uid == request.auth.uid;
+    }
+
+    // --- Write-Only Student Account Password Verification ---
+    match /student_verifications/{uid} {
+      allow get, list: if false;
+      allow create: if isSignedIn()
+        && isValidId(uid)
+        && uid == request.auth.uid
+        && isValidStudentVerification(incoming(), uid)
+        && incoming().verifier == studentPassVerifier(incoming().accountId);
+      allow update: if isSignedIn()
+        && isValidId(uid)
+        && uid == request.auth.uid
+        && isValidStudentVerification(incoming(), uid)
+        && incoming().verifier == studentPassVerifier(incoming().accountId)
+        && incoming().diff(existing()).affectedKeys().hasOnly(['uid', 'accountId', 'verifier', 'createdAt']);
+      allow delete: if isSignedIn() && isValidId(uid) && uid == request.auth.uid;
+    }
+
+    // --- Verified Student Sessions ---
+    match /student_sessions/{uid} {
+      allow get: if isSignedIn() && isValidId(uid) && (uid == request.auth.uid || isUstaz());
+      allow list: if isSignedIn()
+        && (resource.data.uid == request.auth.uid || isUstaz())
+        && request.query.limit != null
+        && request.query.limit <= 100;
+      allow create: if isSignedIn()
+        && isValidId(uid)
+        && uid == request.auth.uid
+        && isValidStudentSession(incoming(), uid)
+        && incoming().createdAt == request.time
+        && incoming().studentName == studentOfficialName(incoming().accountId)
+        && existsAfter(/databases/$(database)/documents/student_verifications/$(uid))
+        && getAfter(/databases/$(database)/documents/student_verifications/$(uid)).data.accountId == incoming().accountId
+        && getAfter(/databases/$(database)/documents/student_verifications/$(uid)).data.verifier == studentPassVerifier(incoming().accountId);
+      allow update: if isSignedIn()
+        && isValidId(uid)
+        && uid == request.auth.uid
+        && isValidStudentSession(incoming(), uid)
+        && incoming().uid == existing().uid
+        && incoming().role == existing().role
+        && incoming().createdAt == existing().createdAt
+        && incoming().studentName == studentOfficialName(incoming().accountId)
+        && existsAfter(/databases/$(database)/documents/student_verifications/$(uid))
+        && getAfter(/databases/$(database)/documents/student_verifications/$(uid)).data.accountId == incoming().accountId
+        && getAfter(/databases/$(database)/documents/student_verifications/$(uid)).data.verifier == studentPassVerifier(incoming().accountId)
+        && incoming().diff(existing()).affectedKeys().hasOnly(['accountId', 'studentName', 'updatedAt']);
+      allow delete: if isSignedIn() && isValidId(uid) && uid == request.auth.uid;
+    }
+
+    // --- Class Channels: 'broadcast' (Ustaz-only write) & 'general' (Verified Students + Ustazs write; full prior history readable) ---
+    match /channels/{channelId}/messages/{messageId} {
+      allow get: if isSignedIn()
+        && channelId in ['broadcast', 'general']
+        && isValidId(messageId);
+      allow list: if isSignedIn()
+        && channelId in ['broadcast', 'general']
+        && request.query.limit != null
+        && request.query.limit <= 100;
+      allow create: if isSignedIn()
+        && isValidId(messageId)
+        && (
+          (
+            channelId == 'broadcast'
+            && isUstaz()
+            && isValidBroadcastMessage(incoming())
+            && incoming().senderName == ustazDisplayName()
+          )
+          ||
+          (
+            channelId == 'general'
+            && isValidGeneralMessage(incoming())
+            && (
+              (
+                isUstaz()
+                && incoming().senderRole == 'ustaz'
+                && incoming().senderAccountId == 'ustaz'
+                && incoming().senderName == ustazDisplayName()
+              )
+              ||
+              (
+                isStudentLoggedIn()
+                && incoming().senderRole == 'student'
+                && incoming().senderAccountId == studentAccountId()
+                && incoming().senderName == studentDisplayName()
+              )
+            )
+          )
+        );
+      allow update: if false;
+      allow delete: if isSignedIn()
+        && isValidId(messageId)
+        && (
+          (channelId in ['broadcast', 'general'] && isUstaz())
+          ||
+          (
+            channelId == 'general'
+            && isStudentLoggedIn()
+            && existing().senderRole == 'student'
+            && (
+              existing().senderAccountId == studentAccountId()
+              || existing().senderUid == request.auth.uid
+            )
+          )
+        );
+    }
+
+    // --- Private 1-on-1 Student <-> Ustaz Threads (Keyed by verified accountId: stu_01..stu_14) ---
+    match /student_threads/{accountId} {
+      allow get: if isSignedIn()
+        && isValidStudentAccountId(accountId)
+        && (isUstaz() || (isStudentLoggedIn() && studentAccountId() == accountId));
+      allow list: if isSignedIn()
+        && (isUstaz() || (isStudentLoggedIn() && resource.data.studentUid == studentAccountId()))
+        && request.query.limit != null
+        && request.query.limit <= 100;
+      allow create: if isSignedIn()
+        && isValidStudentAccountId(accountId)
+        && isValidStudentThread(incoming(), accountId)
+        && incoming().createdAt == request.time
+        && (
+          (
+            isStudentLoggedIn()
+            && studentAccountId() == accountId
+            && incoming().studentName == studentDisplayName()
+          )
+          ||
+          (
+            isUstaz()
+            && incoming().studentName == studentOfficialName(accountId)
+          )
+        );
+      allow update: if isSignedIn()
+        && isValidStudentAccountId(accountId)
+        && isValidStudentThread(incoming(), accountId)
+        && incoming().studentUid == existing().studentUid
+        && incoming().createdAt == existing().createdAt
+        && incoming().studentName == existing().studentName
+        && (isUstaz() || (isStudentLoggedIn() && studentAccountId() == accountId))
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'lastMessagePreview',
+          'lastSenderRole',
+          'unreadForUstaz',
+          'unreadForStudent',
+          'updatedAt'
+        ]);
+      allow delete: if isUstaz() && isValidStudentAccountId(accountId);
+
+      // Master Gate Subcollection: Private Messages
+      match /messages/{messageId} {
+        allow get: if isSignedIn()
+          && isValidStudentAccountId(accountId)
+          && isValidId(messageId)
+          && (isUstaz() || (isStudentLoggedIn() && studentAccountId() == accountId));
+        allow list: if isSignedIn()
+          && isValidStudentAccountId(accountId)
+          && (isUstaz() || (isStudentLoggedIn() && studentAccountId() == accountId))
+          && request.query.limit != null
+          && request.query.limit <= 100;
+        allow create: if isSignedIn()
+          && isValidStudentAccountId(accountId)
+          && isValidId(messageId)
+          && isValidDirectMessage(incoming(), accountId)
+          && existsAfter(/databases/$(database)/documents/student_threads/$(accountId))
+          && (
+            (
+              isStudentLoggedIn()
+              && studentAccountId() == accountId
+              && incoming().senderRole == 'student'
+              && incoming().senderName == studentDisplayName()
+            )
+            ||
+            (
+              isUstaz()
+              && incoming().senderRole == 'ustaz'
+              && incoming().senderName == ustazDisplayName()
+            )
+          );
+        allow update: if false;
+        allow delete: if isSignedIn()
+          && isValidStudentAccountId(accountId)
+          && isValidId(messageId)
+          && (
+            isUstaz()
+            || (isStudentLoggedIn() && studentAccountId() == accountId && existing().senderUid == request.auth.uid)
+          );
+      }
+    }
+  }
+}

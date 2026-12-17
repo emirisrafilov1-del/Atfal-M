@@ -1,0 +1,382 @@
+{
+  "entities": {
+    "ChatConfigStatus": {
+      "title": "ChatConfigStatus",
+      "description": "Reserved configuration status document (not readable or writable by clients).",
+      "type": "object",
+      "properties": {
+        "isConfigured": {
+          "type": "boolean"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["isConfigured", "updatedAt"]
+    },
+    "ChatConfigSecret": {
+      "title": "ChatConfigSecret",
+      "description": "Reserved unreadable secret document.",
+      "type": "object",
+      "properties": {
+        "verifier": {
+          "type": "string",
+          "minLength": 64,
+          "maxLength": 64,
+          "pattern": "^[a-f0-9]{64}$"
+        }
+      },
+      "required": ["verifier"]
+    },
+    "ChatConfigRoster": {
+      "title": "ChatConfigRoster",
+      "description": "Bounded list of Ustaz and staff display names shown to students when starting a private message.",
+      "type": "object",
+      "properties": {
+        "ustazNames": {
+          "type": "array",
+          "description": "Bounded list (1-15 items) of Ustaz/staff display names."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["ustazNames", "updatedAt"]
+    },
+    "UstazVerification": {
+      "title": "UstazVerification",
+      "description": "Write-only proof document matching the shared Ustaz verifier.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "verifier": {
+          "type": "string",
+          "minLength": 64,
+          "maxLength": 64,
+          "pattern": "^[a-f0-9]{64}$"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["uid", "verifier", "createdAt"]
+    },
+    "UstazMember": {
+      "title": "UstazMember",
+      "description": "Verified Ustaz or staff chat participant record.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "displayName": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 60
+        },
+        "role": {
+          "type": "string",
+          "enum": ["ustaz"]
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["uid", "displayName", "role", "createdAt", "updatedAt"]
+    },
+    "StudentVerification": {
+      "title": "StudentVerification",
+      "description": "Write-only proof document matching a student account's SHA-256 passcode verifier.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "accountId": {
+          "type": "string",
+          "minLength": 6,
+          "maxLength": 16,
+          "pattern": "^stu_(0[1-9]|1[0-4])$"
+        },
+        "verifier": {
+          "type": "string",
+          "minLength": 64,
+          "maxLength": 64,
+          "pattern": "^[a-f0-9]{64}$"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["uid", "accountId", "verifier", "createdAt"]
+    },
+    "StudentSession": {
+      "title": "StudentSession",
+      "description": "Verified active student account session keyed by Firebase Auth UID.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "accountId": {
+          "type": "string",
+          "minLength": 6,
+          "maxLength": 16,
+          "pattern": "^stu_(0[1-9]|1[0-4])$"
+        },
+        "studentName": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 60
+        },
+        "role": {
+          "type": "string",
+          "enum": ["student"]
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["uid", "accountId", "studentName", "role", "createdAt", "updatedAt"]
+    },
+    "ChannelMessage": {
+      "title": "ChannelMessage",
+      "description": "Message in either the Ustaz-only 'broadcast' channel or the shared 'general' class chat (where logged-in students and Ustazs both participate).",
+      "type": "object",
+      "properties": {
+        "scope": {
+          "type": "string",
+          "enum": ["broadcast", "general"]
+        },
+        "senderRole": {
+          "type": "string",
+          "enum": ["student", "ustaz"]
+        },
+        "senderAccountId": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 16,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "senderUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "senderName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 60
+        },
+        "text": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 1500
+        },
+        "audioDataUrl": {
+          "type": "string",
+          "minLength": 30,
+          "maxLength": 260000,
+          "pattern": "^data:audio/(webm|ogg|mp4|mpeg|aac|wav|x-m4a)([;][ a-zA-Z0-9_=+.,\\-]+)*;base64,[A-Za-z0-9+/=]+$"
+        },
+        "audioDurationSec": {
+          "type": "integer",
+          "description": "Voice message duration in seconds (1-60)."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["scope", "senderRole", "senderUid", "senderName", "text", "createdAt"]
+    },
+    "StudentThread": {
+      "title": "StudentThread",
+      "description": "Private 1-on-1 thread header between one verified student account (stu_01..stu_14) and Ustazs.",
+      "type": "object",
+      "properties": {
+        "studentUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "studentName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 60
+        },
+        "lastMessagePreview": {
+          "type": "string",
+          "maxLength": 160
+        },
+        "lastSenderRole": {
+          "type": "string",
+          "enum": ["student", "ustaz"]
+        },
+        "unreadForUstaz": {
+          "type": "boolean"
+        },
+        "unreadForStudent": {
+          "type": "boolean"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "studentUid",
+        "studentName",
+        "lastMessagePreview",
+        "lastSenderRole",
+        "unreadForUstaz",
+        "unreadForStudent",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "DirectMessage": {
+      "title": "DirectMessage",
+      "description": "Private message inside a single student account thread between that student and an Ustaz.",
+      "type": "object",
+      "properties": {
+        "studentUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "studentName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 60
+        },
+        "ustazName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 60
+        },
+        "senderRole": {
+          "type": "string",
+          "enum": ["student", "ustaz"]
+        },
+        "senderUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "senderName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 60
+        },
+        "text": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 1500
+        },
+        "audioDataUrl": {
+          "type": "string",
+          "minLength": 30,
+          "maxLength": 260000,
+          "pattern": "^data:audio/(webm|ogg|mp4|mpeg|aac|wav|x-m4a)([;][ a-zA-Z0-9_=+.,\\-]+)*;base64,[A-Za-z0-9+/=]+$"
+        },
+        "audioDurationSec": {
+          "type": "integer",
+          "description": "Voice message duration in seconds (1-60)."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "studentUid",
+        "studentName",
+        "ustazName",
+        "senderRole",
+        "senderUid",
+        "senderName",
+        "text",
+        "createdAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/chat_config/status": {
+      "schema": { "$ref": "#/entities/ChatConfigStatus" },
+      "description": "Locked status document."
+    },
+    "/chat_config/secret": {
+      "schema": { "$ref": "#/entities/ChatConfigSecret" },
+      "description": "Locked secret document."
+    },
+    "/chat_config/roster": {
+      "schema": { "$ref": "#/entities/ChatConfigRoster" },
+      "description": "Display names of active Ustazs and staff for student recipient dropdown."
+    },
+    "/ustaz_verifications/{uid}": {
+      "schema": { "$ref": "#/entities/UstazVerification" },
+      "description": "Write-only verification proof checked by security rules against ustazPassVerifier()."
+    },
+    "/ustaz_members/{uid}": {
+      "schema": { "$ref": "#/entities/UstazMember" },
+      "description": "Active Ustaz/staff member records keyed by Firebase Auth UID."
+    },
+    "/student_verifications/{uid}": {
+      "schema": { "$ref": "#/entities/StudentVerification" },
+      "description": "Write-only verification proof checked by security rules against studentPassVerifier(accountId)."
+    },
+    "/student_sessions/{uid}": {
+      "schema": { "$ref": "#/entities/StudentSession" },
+      "description": "Verified student account sessions keyed by Firebase Auth UID."
+    },
+    "/channels/{channelId}/messages/{messageId}": {
+      "schema": { "$ref": "#/entities/ChannelMessage" },
+      "description": "Class-wide channels: 'broadcast' (Ustaz-only write, all read) and 'general' (verified students and Ustazs write, full prior history readable)."
+    },
+    "/student_threads/{accountId}": {
+      "schema": { "$ref": "#/entities/StudentThread" },
+      "description": "Private thread metadata per verified student account ID (stu_01..stu_14)."
+    },
+    "/student_threads/{accountId}/messages/{messageId}": {
+      "schema": { "$ref": "#/entities/DirectMessage" },
+      "description": "Private 1-on-1 messages between a verified student account and Ustazs."
+    }
+  }
+}

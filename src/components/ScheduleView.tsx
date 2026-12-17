@@ -51,7 +51,7 @@ import {
   preloadSheetsInBatches,
   saveStudentName,
 } from '../services/gradebookCache';
-import { sanitizeHttpUrl } from '../services/studentAccounts';
+import { sanitizeHttpUrl } from '../utils/urlSafety';
 import { filterClass5MSubjects, parseSheetLayout } from '../utils/gradebookParser';
 import {
   buildStudentSubjectRecords,

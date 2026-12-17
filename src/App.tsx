@@ -1,14 +1,15 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { User } from 'firebase/auth';
-import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
+import { motion, useReducedMotion } from 'motion/react';
 import {
   BookOpen,
   CalendarDays,
-  Lock,
+  MessageSquare,
   NotebookPen,
   SlidersHorizontal,
   Trophy,
 } from 'lucide-react';
+import { ChatView } from './components/ChatView';
 import { GradebookView } from './components/GradebookView';
 import { HomeworkView } from './components/HomeworkView';
 import { LeaderboardPage } from './components/LeaderboardPage';
@@ -18,7 +19,7 @@ import {
 } from './components/PWAInstallBanner';
 import { ScheduleView } from './components/ScheduleView';
 import { SchoolBackdrop } from './components/SchoolBackdrop';
-import { SettingsShelf, SettingsView } from './components/SettingsView';
+import { SettingsView } from './components/SettingsView';
 import {
   AnimationIntensity,
   APP_THEMES,
@@ -29,7 +30,6 @@ import {
   getSubjectStats,
   HomeworkItem,
   INITIAL_SCHEDULE_5M,
-  SUBJECT_COLOR_PRESETS,
 } from './data/schoolData';
 import {
   getAccessToken,
@@ -38,50 +38,93 @@ import {
   initAuth,
   logout,
 } from './services/googleSheets';
-import {
-  MY_NAME_SYNC_EVENT,
-  setActiveStudentAccountScope,
-} from './services/gradebookCache';
-import {
-  clearAutoUnlockOnDevice,
-  getAutoUnlockAccount,
-  loadAccountHomework,
-  loadAccountSettings,
-  loadGuestHomework,
-  loadGuestSettings,
-  resetProfileData,
-  saveAccountHomework,
-  saveAccountSettings,
-  saveDefaultLinks,
-  SavedDefaultLinks,
-  saveGuestHomework,
-  saveGuestSettings,
-  StudentAccount,
-  updateStudentAccountProfile,
-} from './services/studentAccounts';
 
-type AppTab = 'schedule' | 'homework' | 'gradebook' | 'leaderboard' | 'settings';
+type AppTab =
+  | 'schedule'
+  | 'homework'
+  | 'gradebook'
+  | 'leaderboard'
+  | 'chat'
+  | 'settings';
 
-function initInitialProfileState(): {
-  account: StudentAccount | null;
-  settings: AppSettings;
-  homework: HomeworkItem[];
-} {
-  const autoAcc = getAutoUnlockAccount();
-  if (autoAcc) {
-    setActiveStudentAccountScope(autoAcc.id, autoAcc.studentName);
-    return {
-      account: autoAcc,
-      settings: loadAccountSettings(autoAcc.id),
-      homework: loadAccountHomework(autoAcc.id),
-    };
+const SETTINGS_STORAGE_KEY = 'atfal_5m_settings_v1';
+const HOMEWORK_STORAGE_KEY = 'atfal_5m_homework_v1';
+const DEFAULT_LINKS_STORAGE_KEY = 'atfal_5m_default_links_v1';
+
+interface SavedDefaultLinks {
+  defaultMeetingUrl: string;
+  subjectLinks: Record<string, string>;
+  customLinks: Array<{ id: string; title: string; url: string }>;
+}
+
+function loadDefaultLinks(): Partial<SavedDefaultLinks> {
+  try {
+    const raw = localStorage.getItem(DEFAULT_LINKS_STORAGE_KEY);
+    if (!raw) return {};
+    return JSON.parse(raw) as Partial<SavedDefaultLinks>;
+  } catch {
+    return {};
   }
-  setActiveStudentAccountScope(null);
-  return {
-    account: null,
-    settings: loadGuestSettings(),
-    homework: loadGuestHomework(),
-  };
+}
+
+function saveDefaultLinks(links: SavedDefaultLinks): void {
+  try {
+    localStorage.setItem(DEFAULT_LINKS_STORAGE_KEY, JSON.stringify(links));
+  } catch {
+    // Ignore storage errors
+  }
+}
+
+function loadSettings(): AppSettings {
+  const savedLinks = loadDefaultLinks();
+  try {
+    const raw = localStorage.getItem(SETTINGS_STORAGE_KEY);
+    if (!raw) {
+      return {
+        ...DEFAULT_SETTINGS,
+        ...(savedLinks.defaultMeetingUrl !== undefined
+          ? { defaultMeetingUrl: savedLinks.defaultMeetingUrl }
+          : {}),
+        ...(savedLinks.subjectLinks
+          ? { subjectLinks: savedLinks.subjectLinks }
+          : {}),
+        ...(Array.isArray(savedLinks.customLinks)
+          ? { customLinks: savedLinks.customLinks }
+          : {}),
+      };
+    }
+    const parsed = JSON.parse(raw) as Partial<AppSettings>;
+    return {
+      ...DEFAULT_SETTINGS,
+      ...parsed,
+      className: DEFAULT_SETTINGS.className,
+      weekPreset: DEFAULT_SETTINGS.weekPreset,
+      timeSlots: DEFAULT_SETTINGS.timeSlots,
+      subjectLinks: {
+        ...(savedLinks.subjectLinks || {}),
+        ...(parsed.subjectLinks || {}),
+      },
+      customLinks:
+        Array.isArray(parsed.customLinks) && parsed.customLinks.length > 0
+          ? parsed.customLinks
+          : savedLinks.customLinks || [],
+      defaultMeetingUrl:
+        parsed.defaultMeetingUrl || savedLinks.defaultMeetingUrl || '',
+    };
+  } catch {
+    return DEFAULT_SETTINGS;
+  }
+}
+
+function loadHomework(): HomeworkItem[] {
+  try {
+    const raw = localStorage.getItem(HOMEWORK_STORAGE_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed : [];
+  } catch {
+    return [];
+  }
 }
 
 export default function App() {
@@ -89,18 +132,9 @@ export default function App() {
   const [activeTab, setActiveTab] = useState<AppTab>('schedule');
   const [subjectHint, setSubjectHint] = useState<string | null>(null);
 
-  const [initialBoot] = useState(initInitialProfileState);
-  const [activeAccount, setActiveAccount] = useState<StudentAccount | null>(
-    initialBoot.account
-  );
-  const [requestedSettingsShelf, setRequestedSettingsShelf] =
-    useState<SettingsShelf | null>(null);
-
   const schedule = INITIAL_SCHEDULE_5M;
-  const [settings, setSettings] = useState<AppSettings>(initialBoot.settings);
-  const [homework, setHomework] = useState<HomeworkItem[]>(
-    initialBoot.homework
-  );
+  const [settings, setSettings] = useState<AppSettings>(loadSettings);
+  const [homework, setHomework] = useState<HomeworkItem[]>(loadHomework);
 
   const [user, setUser] = useState<User | null>(null);
   const [hasToken, setHasToken] = useState<boolean>(() =>
@@ -185,56 +219,34 @@ export default function App() {
     setAuthNotice('Срок действия сессии Google истёк. Войдите снова.');
   }, []);
 
-  // Keep active account's bound student name in sync if changed in Журнал / Топ класса
-  useEffect(() => {
-    if (!activeAccount) return;
-    const onNameSync = (e: Event) => {
-      const nextName = ((e as CustomEvent<{ name?: string }>).detail?.name || '').trim();
-      if (nextName && nextName !== activeAccount.studentName) {
-        const updated = updateStudentAccountProfile(activeAccount.id, {
-          studentName: nextName,
-        });
-        if (updated) {
-          setActiveAccount(updated);
-        }
+  const handleUpdateSettings = useCallback((patch: Partial<AppSettings>) => {
+    setSettings((prev) => {
+      const next: AppSettings = {
+        ...prev,
+        ...patch,
+        className: DEFAULT_SETTINGS.className,
+        weekPreset: DEFAULT_SETTINGS.weekPreset,
+        timeSlots: DEFAULT_SETTINGS.timeSlots,
+      };
+      try {
+        localStorage.setItem(SETTINGS_STORAGE_KEY, JSON.stringify(next));
+      } catch {
+        // Ignore storage errors
       }
-    };
-    window.addEventListener(MY_NAME_SYNC_EVENT, onNameSync);
-    return () => window.removeEventListener(MY_NAME_SYNC_EVENT, onNameSync);
-  }, [activeAccount]);
-
-  const handleUpdateSettings = useCallback(
-    (patch: Partial<AppSettings>) => {
-      setSettings((prev) => {
-        const next: AppSettings = {
-          ...prev,
-          ...patch,
-          className: DEFAULT_SETTINGS.className,
-          weekPreset: DEFAULT_SETTINGS.weekPreset,
-          timeSlots: DEFAULT_SETTINGS.timeSlots,
-        };
-        if (activeAccount) {
-          saveAccountSettings(activeAccount.id, next);
-        } else {
-          saveGuestSettings(next);
-        }
-        if (
-          'defaultMeetingUrl' in patch ||
-          'subjectLinks' in patch ||
-          'customLinks' in patch
-        ) {
-          const linksPayload: SavedDefaultLinks = {
-            defaultMeetingUrl: next.defaultMeetingUrl,
-            subjectLinks: next.subjectLinks,
-            customLinks: next.customLinks || [],
-          };
-          saveDefaultLinks(linksPayload);
-        }
-        return next;
-      });
-    },
-    [activeAccount]
-  );
+      if (
+        'defaultMeetingUrl' in patch ||
+        'subjectLinks' in patch ||
+        'customLinks' in patch
+      ) {
+        saveDefaultLinks({
+          defaultMeetingUrl: next.defaultMeetingUrl,
+          subjectLinks: next.subjectLinks,
+          customLinks: next.customLinks || [],
+        });
+      }
+      return next;
+    });
+  }, []);
 
   const handleSaveLinksAsDefault = useCallback(() => {
     setSettings((latest) => {
@@ -254,50 +266,33 @@ export default function App() {
     [handleUpdateSettings]
   );
 
-  const saveHomework = useCallback(
-    (next: HomeworkItem[]) => {
-      setHomework(next);
-      if (activeAccount) {
-        saveAccountHomework(activeAccount.id, next);
-      } else {
-        saveGuestHomework(next);
-      }
-    },
-    [activeAccount]
-  );
+  const saveHomework = useCallback((next: HomeworkItem[]) => {
+    setHomework(next);
+    try {
+      localStorage.setItem(HOMEWORK_STORAGE_KEY, JSON.stringify(next));
+    } catch {
+      // Ignore storage errors
+    }
+  }, []);
 
   const handleResetAll = useCallback(() => {
-    const res = resetProfileData(activeAccount?.id || null, settings);
-    setSettings(res.settings);
-    setHomework(res.homework);
-  }, [activeAccount, settings]);
-
-  const handleAccountUnlocked = useCallback((account: StudentAccount) => {
-    setActiveStudentAccountScope(account.id, account.studentName);
-    setActiveAccount(account);
-    setSettings(loadAccountSettings(account.id));
-    setHomework(loadAccountHomework(account.id));
-  }, []);
-
-  const handleAccountUpdated = useCallback((updated: StudentAccount) => {
-    setActiveAccount(updated);
-  }, []);
-
-  const handleLockAccount = useCallback(() => {
-    clearAutoUnlockOnDevice();
-    setActiveStudentAccountScope(null);
-    setActiveAccount(null);
-    setSettings(loadGuestSettings());
-    setHomework(loadGuestHomework());
-  }, []);
-
-  const handleAccountDeleted = useCallback(() => {
-    clearAutoUnlockOnDevice();
-    setActiveStudentAccountScope(null);
-    setActiveAccount(null);
-    setSettings(loadGuestSettings());
-    setHomework(loadGuestHomework());
-  }, []);
+    const savedLinks = loadDefaultLinks();
+    const nextSettings: AppSettings = {
+      ...DEFAULT_SETTINGS,
+      defaultMeetingUrl:
+        savedLinks.defaultMeetingUrl ?? settings.defaultMeetingUrl,
+      subjectLinks: savedLinks.subjectLinks ?? settings.subjectLinks,
+      customLinks: savedLinks.customLinks ?? settings.customLinks,
+    };
+    setSettings(nextSettings);
+    setHomework([]);
+    try {
+      localStorage.setItem(SETTINGS_STORAGE_KEY, JSON.stringify(nextSettings));
+      localStorage.removeItem(HOMEWORK_STORAGE_KEY);
+    } catch {
+      // Ignore storage errors
+    }
+  }, [settings]);
 
   const handleAddHomework = useCallback(
     (item: Omit<HomeworkItem, 'id' | 'createdAt' | 'completed'>) => {
@@ -486,6 +481,7 @@ export default function App() {
                 },
                 { id: 'gradebook', label: 'Журнал' },
                 { id: 'leaderboard', label: 'Топ класса' },
+                { id: 'chat', label: 'Чат' },
                 { id: 'settings', label: 'Настройки' },
               ] as const
             ).map((navItem) => {
@@ -541,44 +537,6 @@ export default function App() {
         className="relative z-10 flex-1 min-w-0 max-w-6xl w-full mx-auto px-3 sm:px-6 py-4 sm:py-8"
       >
         <PWAInstallBanner hidden={activeTab === 'schedule'} />
-
-        {activeAccount && (
-          <div className="no-print mb-4 px-3.5 py-2 rounded-2xl bg-[#FFFDF5]/95 dark:bg-slate-900/95 border-2 border-[#1D4ED8]/35 dark:border-slate-700 flex flex-wrap items-center justify-between gap-2 shadow-2xs">
-            <div className="flex items-center gap-2 min-w-0">
-              <span
-                className="w-3 h-3 rounded-full shrink-0 border border-[#0E2954]/20"
-                style={{
-                  backgroundColor:
-                    SUBJECT_COLOR_PRESETS[activeAccount.avatarColor]
-                      ?.accentHex || '#EAB308',
-                }}
-              />
-              <span className="text-xs font-extrabold text-[#0E2954] dark:text-white truncate">
-                Личный профиль: {activeAccount.displayName}
-              </span>
-            </div>
-            <div className="flex items-center gap-2 shrink-0">
-              <button
-                type="button"
-                onClick={() => {
-                  setRequestedSettingsShelf('account');
-                  handleSelectTab('settings');
-                }}
-                className="px-2.5 py-1 text-[11px] font-bold rounded-lg bg-[#E5F6FE] dark:bg-slate-800 text-[#1D4ED8] dark:text-sky-300 border border-[#1D4ED8]/30 cursor-pointer hover:brightness-95"
-              >
-                Мой аккаунт
-              </button>
-              <button
-                type="button"
-                onClick={handleLockAccount}
-                className="inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-extrabold rounded-lg bg-[#FFE135] border border-[#0E2954]/40 text-[#0E2954] hover:brightness-95 cursor-pointer"
-              >
-                <Lock className="w-3 h-3" />
-                Выйти
-              </button>
-            </div>
-          </div>
-        )}
 
         {authNotice && activeTab !== 'gradebook' && (
           <div className="mb-6 p-3.5 rounded-2xl bg-[#FEF2F2] border border-[#FCA5A5] text-[#991B1B] text-sm flex items-center justify-between gap-3">
@@ -675,6 +633,16 @@ export default function App() {
             />
           )}
 
+          {activeTab === 'chat' && (
+            <ChatView
+              hasToken={hasToken}
+              frameColorHex={activeTheme.frameOuterHex}
+              enableAnimations={settings.enableAnimations}
+              animationIntensity={effectiveIntensity}
+              borderStyle={settings.borderStyle}
+            />
+          )}
+
           {activeTab === 'settings' && (
             <SettingsView
               settings={settings}
@@ -684,13 +652,6 @@ export default function App() {
               onImportBackup={handleImportBackup}
               onSaveLinksAsDefault={handleSaveLinksAsDefault}
               onNavigateTab={(tab) => handleSelectTab(tab)}
-              activeAccount={activeAccount}
-              onAccountUnlocked={handleAccountUnlocked}
-              onAccountUpdated={handleAccountUpdated}
-              onLockAccount={handleLockAccount}
-              onAccountDeleted={handleAccountDeleted}
-              requestedShelf={requestedSettingsShelf}
-              onClearRequestedShelf={() => setRequestedSettingsShelf(null)}
             />
           )}
         </motion.div>
@@ -714,10 +675,10 @@ export default function App() {
         className="lg:hidden no-print fixed bottom-2.5 inset-x-2 sm:inset-x-4 z-40 flex justify-center pointer-events-none pb-[env(safe-area-inset-bottom)]"
       >
         <div
-          className="pointer-events-auto w-full max-w-lg p-1 rounded-[1.4rem] border-[2.5px] border-[#1D4ED8] dark:border-slate-600 shadow-[0_10px_28px_rgba(14,41,84,0.22)]"
+          className="pointer-events-auto w-full max-w-xl p-1 rounded-[1.4rem] border-[2.5px] border-[#1D4ED8] dark:border-slate-600 shadow-[0_10px_28px_rgba(14,41,84,0.22)]"
           style={{ backgroundColor: activeTheme.frameOuterHex }}
         >
-          <div className="grid grid-cols-5 gap-0.5 sm:gap-1 p-1 rounded-[1.1rem] bg-[#FFFDF5]/95 dark:bg-slate-900/95 border-2 border-[#0E2954]/85 dark:border-slate-700 backdrop-blur-md">
+          <div className="grid grid-cols-6 gap-0.5 sm:gap-1 p-1 rounded-[1.1rem] bg-[#FFFDF5]/95 dark:bg-slate-900/95 border-2 border-[#0E2954]/85 dark:border-slate-700 backdrop-blur-md">
             {(
               [
                 {
@@ -744,6 +705,12 @@ export default function App() {
                   label: 'Топ',
                   shortLabel: 'Топ',
                   Icon: Trophy,
+                },
+                {
+                  id: 'chat' as const,
+                  label: 'Чат',
+                  shortLabel: 'Чат',
+                  Icon: MessageSquare,
                 },
                 {
                   id: 'settings' as const,
