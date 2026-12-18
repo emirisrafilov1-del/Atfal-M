@@ -158,55 +158,69 @@ service cloud.firestore {
         && data.updatedAt == request.time;
     }
 
-    function isValidVoiceFields(data) {
-      return (
-        !data.keys().hasAny(['audioDataUrl', 'audioDurationSec'])
-        && data.text is string
-        && data.text.size() >= 1
+    function isValidMessagePayload(data) {
+      return data.text is string
         && data.text.size() <= 1500
-      ) || (
-        data.keys().hasAll(['audioDataUrl', 'audioDurationSec'])
-        && data.audioDataUrl is string
-        && data.audioDataUrl.size() >= 30
-        && data.audioDataUrl.size() <= 260000
-        && data.audioDataUrl.matches('^data:audio/(webm|ogg|mp4|mpeg|aac|wav|x-m4a)([;][ a-zA-Z0-9_=+.,\\-]+)*;base64,[A-Za-z0-9+/=]+$')
-        && data.audioDurationSec is int
-        && data.audioDurationSec >= 1
-        && data.audioDurationSec <= 60
-        && data.text is string
-        && data.text.size() <= 1500
-      );
+        && (
+          !data.keys().hasAny(['audioDataUrl', 'audioDurationSec'])
+          || (
+            data.keys().hasAll(['audioDataUrl', 'audioDurationSec'])
+            && data.audioDataUrl is string
+            && data.audioDataUrl.size() >= 30
+            && data.audioDataUrl.size() <= 260000
+            && data.audioDataUrl.matches('^data:audio/(webm|ogg|mp4|mpeg|aac|wav|x-m4a)([;][ a-zA-Z0-9_=+.,\\-]+)*;base64,[A-Za-z0-9+/=]+$')
+            && data.audioDurationSec is int
+            && data.audioDurationSec >= 1
+            && data.audioDurationSec <= 60
+          )
+        )
+        && (
+          !data.keys().hasAny(['imageDataUrl'])
+          || (
+            data.imageDataUrl is string
+            && data.imageDataUrl.size() >= 30
+            && data.imageDataUrl.size() <= 320000
+            && data.imageDataUrl.matches('^data:image/(jpeg|jpg|png|webp|gif);base64,[A-Za-z0-9+/=]+$')
+          )
+        )
+        && (
+          !data.keys().hasAny(['editedAt'])
+          || data.editedAt is timestamp
+        )
+        && (
+          data.text.size() >= 1
+          || data.keys().hasAll(['audioDataUrl', 'audioDurationSec'])
+          || data.keys().hasAny(['imageDataUrl'])
+        );
     }
 
     function isValidBroadcastMessage(data) {
       return data.keys().hasAll(['scope', 'senderRole', 'senderUid', 'senderName', 'text', 'createdAt'])
-        && data.keys().hasOnly(['scope', 'senderRole', 'senderUid', 'senderName', 'text', 'createdAt', 'audioDataUrl', 'audioDurationSec'])
+        && data.keys().hasOnly(['scope', 'senderRole', 'senderUid', 'senderName', 'text', 'createdAt', 'audioDataUrl', 'audioDurationSec', 'imageDataUrl', 'editedAt'])
         && data.scope == 'broadcast'
         && data.senderRole == 'ustaz'
         && isValidId(data.senderUid)
-        && data.senderUid == request.auth.uid
         && data.senderName is string
         && data.senderName.size() >= 1
         && data.senderName.size() <= 60
-        && isValidVoiceFields(data)
-        && data.createdAt == request.time;
+        && isValidMessagePayload(data)
+        && data.createdAt is timestamp;
     }
 
     function isValidGeneralMessage(data) {
       return data.keys().hasAll(['scope', 'senderRole', 'senderAccountId', 'senderUid', 'senderName', 'text', 'createdAt'])
-        && data.keys().hasOnly(['scope', 'senderRole', 'senderAccountId', 'senderUid', 'senderName', 'text', 'createdAt', 'audioDataUrl', 'audioDurationSec'])
+        && data.keys().hasOnly(['scope', 'senderRole', 'senderAccountId', 'senderUid', 'senderName', 'text', 'createdAt', 'audioDataUrl', 'audioDurationSec', 'imageDataUrl', 'editedAt'])
         && data.scope == 'general'
         && data.senderRole in ['student', 'ustaz']
         && isValidId(data.senderAccountId)
         && data.senderAccountId.size() >= 3
         && data.senderAccountId.size() <= 16
         && isValidId(data.senderUid)
-        && data.senderUid == request.auth.uid
         && data.senderName is string
         && data.senderName.size() >= 1
         && data.senderName.size() <= 60
-        && isValidVoiceFields(data)
-        && data.createdAt == request.time;
+        && isValidMessagePayload(data)
+        && data.createdAt is timestamp;
     }
 
     function isValidStudentThread(data, accountId) {
@@ -265,7 +279,9 @@ service cloud.firestore {
           'text',
           'createdAt',
           'audioDataUrl',
-          'audioDurationSec'
+          'audioDurationSec',
+          'imageDataUrl',
+          'editedAt'
         ])
         && isValidStudentAccountId(data.studentUid)
         && data.studentUid == accountId
@@ -277,12 +293,40 @@ service cloud.firestore {
         && data.ustazName.size() <= 60
         && data.senderRole in ['student', 'ustaz']
         && isValidId(data.senderUid)
-        && data.senderUid == request.auth.uid
         && data.senderName is string
         && data.senderName.size() >= 1
         && data.senderName.size() <= 60
-        && isValidVoiceFields(data)
-        && data.createdAt == request.time;
+        && isValidMessagePayload(data)
+        && data.createdAt is timestamp;
+    }
+
+    function isValidReadCursor(data, readerKey) {
+      return data.keys().hasAll(['readerKey', 'readerRole', 'readerUid', 'readerName', 'lastReadAt'])
+        && data.keys().hasOnly(['readerKey', 'readerRole', 'readerUid', 'readerName', 'lastReadAt'])
+        && isValidId(data.readerKey)
+        && data.readerKey == readerKey
+        && data.readerRole in ['student', 'ustaz']
+        && isValidId(data.readerUid)
+        && data.readerUid == request.auth.uid
+        && data.readerName is string
+        && data.readerName.size() >= 1
+        && data.readerName.size() <= 60
+        && data.lastReadAt == request.time
+        && (
+          (
+            isStudentLoggedIn()
+            && data.readerRole == 'student'
+            && data.readerKey == studentAccountId()
+            && data.readerName == studentDisplayName()
+          )
+          ||
+          (
+            isUstaz()
+            && data.readerRole == 'ustaz'
+            && data.readerKey == ('ustaz_' + request.auth.uid)
+            && data.readerName == ustazDisplayName()
+          )
+        );
     }
 
     // --- Connection Check Document (getDocFromServer) ---
@@ -413,6 +457,9 @@ service cloud.firestore {
         && request.query.limit <= 100;
       allow create: if isSignedIn()
         && isValidId(messageId)
+        && incoming().senderUid == request.auth.uid
+        && incoming().createdAt == request.time
+        && !incoming().keys().hasAny(['editedAt'])
         && (
           (
             channelId == 'broadcast'
@@ -441,7 +488,42 @@ service cloud.firestore {
             )
           )
         );
-      allow update: if false;
+      allow update: if isSignedIn()
+        && isValidId(messageId)
+        && incoming().diff(existing()).affectedKeys().hasOnly(['text', 'editedAt'])
+        && incoming().editedAt == request.time
+        && incoming().createdAt == existing().createdAt
+        && incoming().senderUid == existing().senderUid
+        && incoming().senderRole == existing().senderRole
+        && incoming().senderName == existing().senderName
+        && incoming().scope == existing().scope
+        && (
+          (
+            channelId == 'broadcast'
+            && isUstaz()
+            && isValidBroadcastMessage(incoming())
+            && (existing().senderUid == request.auth.uid || existing().senderName == ustazDisplayName())
+          )
+          ||
+          (
+            channelId == 'general'
+            && isValidGeneralMessage(incoming())
+            && incoming().senderAccountId == existing().senderAccountId
+            && (
+              (
+                isUstaz()
+                && existing().senderRole == 'ustaz'
+                && (existing().senderUid == request.auth.uid || existing().senderName == ustazDisplayName())
+              )
+              ||
+              (
+                isStudentLoggedIn()
+                && existing().senderRole == 'student'
+                && (existing().senderAccountId == studentAccountId() || existing().senderUid == request.auth.uid)
+              )
+            )
+          )
+        );
       allow delete: if isSignedIn()
         && isValidId(messageId)
         && (
@@ -457,6 +539,29 @@ service cloud.firestore {
             )
           )
         );
+    }
+
+    match /channels/{channelId}/read_cursors/{readerKey} {
+      allow get: if isSignedIn()
+        && channelId in ['broadcast', 'general']
+        && isValidId(readerKey);
+      allow list: if isSignedIn()
+        && channelId in ['broadcast', 'general']
+        && resource.data.readerRole in ['student', 'ustaz']
+        && request.query.limit != null
+        && request.query.limit <= 50;
+      allow create: if isSignedIn()
+        && channelId in ['broadcast', 'general']
+        && isValidId(readerKey)
+        && isValidReadCursor(incoming(), readerKey);
+      allow update: if isSignedIn()
+        && channelId in ['broadcast', 'general']
+        && isValidId(readerKey)
+        && isValidReadCursor(incoming(), readerKey)
+        && incoming().readerKey == existing().readerKey
+        && incoming().readerRole == existing().readerRole
+        && incoming().diff(existing()).affectedKeys().hasOnly(['readerUid', 'readerName', 'lastReadAt']);
+      allow delete: if false;
     }
 
     // --- Private 1-on-1 Student <-> Ustaz Threads (Keyed by verified accountId: stu_01..stu_14) ---
@@ -515,6 +620,9 @@ service cloud.firestore {
           && isValidStudentAccountId(accountId)
           && isValidId(messageId)
           && isValidDirectMessage(incoming(), accountId)
+          && incoming().senderUid == request.auth.uid
+          && incoming().createdAt == request.time
+          && !incoming().keys().hasAny(['editedAt'])
           && existsAfter(/databases/$(database)/documents/student_threads/$(accountId))
           && (
             (
@@ -530,7 +638,32 @@ service cloud.firestore {
               && incoming().senderName == ustazDisplayName()
             )
           );
-        allow update: if false;
+        allow update: if isSignedIn()
+          && isValidStudentAccountId(accountId)
+          && isValidId(messageId)
+          && isValidDirectMessage(incoming(), accountId)
+          && incoming().diff(existing()).affectedKeys().hasOnly(['text', 'editedAt'])
+          && incoming().editedAt == request.time
+          && incoming().createdAt == existing().createdAt
+          && incoming().senderUid == existing().senderUid
+          && incoming().senderRole == existing().senderRole
+          && incoming().senderName == existing().senderName
+          && incoming().studentUid == existing().studentUid
+          && incoming().studentName == existing().studentName
+          && incoming().ustazName == existing().ustazName
+          && (
+            (
+              isUstaz()
+              && existing().senderRole == 'ustaz'
+              && (existing().senderUid == request.auth.uid || existing().senderName == ustazDisplayName())
+            )
+            ||
+            (
+              isStudentLoggedIn()
+              && studentAccountId() == accountId
+              && existing().senderRole == 'student'
+            )
+          );
         allow delete: if isSignedIn()
           && isValidStudentAccountId(accountId)
           && isValidId(messageId)
@@ -538,6 +671,33 @@ service cloud.firestore {
             isUstaz()
             || (isStudentLoggedIn() && studentAccountId() == accountId && existing().senderUid == request.auth.uid)
           );
+      }
+
+      match /read_cursors/{readerKey} {
+        allow get: if isSignedIn()
+          && isValidStudentAccountId(accountId)
+          && isValidId(readerKey)
+          && (isUstaz() || (isStudentLoggedIn() && studentAccountId() == accountId));
+        allow list: if isSignedIn()
+          && isValidStudentAccountId(accountId)
+          && (isUstaz() || (isStudentLoggedIn() && studentAccountId() == accountId))
+          && resource.data.readerRole in ['student', 'ustaz']
+          && request.query.limit != null
+          && request.query.limit <= 50;
+        allow create: if isSignedIn()
+          && isValidStudentAccountId(accountId)
+          && isValidId(readerKey)
+          && (isUstaz() || (isStudentLoggedIn() && studentAccountId() == accountId))
+          && isValidReadCursor(incoming(), readerKey);
+        allow update: if isSignedIn()
+          && isValidStudentAccountId(accountId)
+          && isValidId(readerKey)
+          && (isUstaz() || (isStudentLoggedIn() && studentAccountId() == accountId))
+          && isValidReadCursor(incoming(), readerKey)
+          && incoming().readerKey == existing().readerKey
+          && incoming().readerRole == existing().readerRole
+          && incoming().diff(existing()).affectedKeys().hasOnly(['readerUid', 'readerName', 'lastReadAt']);
+        allow delete: if false;
       }
     }
   }

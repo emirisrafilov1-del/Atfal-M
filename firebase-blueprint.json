@@ -212,6 +212,16 @@
           "type": "integer",
           "description": "Voice message duration in seconds (1-60)."
         },
+        "imageDataUrl": {
+          "type": "string",
+          "minLength": 30,
+          "maxLength": 320000,
+          "pattern": "^data:image/(jpeg|jpg|png|webp|gif);base64,[A-Za-z0-9+/=]+$"
+        },
+        "editedAt": {
+          "type": "string",
+          "format": "date-time"
+        },
         "createdAt": {
           "type": "string",
           "format": "date-time"
@@ -320,6 +330,16 @@
           "type": "integer",
           "description": "Voice message duration in seconds (1-60)."
         },
+        "imageDataUrl": {
+          "type": "string",
+          "minLength": 30,
+          "maxLength": 320000,
+          "pattern": "^data:image/(jpeg|jpg|png|webp|gif);base64,[A-Za-z0-9+/=]+$"
+        },
+        "editedAt": {
+          "type": "string",
+          "format": "date-time"
+        },
         "createdAt": {
           "type": "string",
           "format": "date-time"
@@ -334,6 +354,45 @@
         "senderName",
         "text",
         "createdAt"
+      ]
+    },
+    "ReadCursor": {
+      "title": "ReadCursor",
+      "description": "Server-timestamped read watermark per participant inside a channel or private thread.",
+      "type": "object",
+      "properties": {
+        "readerKey": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "readerRole": {
+          "type": "string",
+          "enum": ["student", "ustaz"]
+        },
+        "readerUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "readerName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 60
+        },
+        "lastReadAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "readerKey",
+        "readerRole",
+        "readerUid",
+        "readerName",
+        "lastReadAt"
       ]
     }
   },
@@ -370,6 +429,10 @@
       "schema": { "$ref": "#/entities/ChannelMessage" },
       "description": "Class-wide channels: 'broadcast' (Ustaz-only write, all read) and 'general' (verified students and Ustazs write, full prior history readable)."
     },
+    "/channels/{channelId}/read_cursors/{readerKey}": {
+      "schema": { "$ref": "#/entities/ReadCursor" },
+      "description": "Last-read watermarks for logged-in participants in broadcast and general channels."
+    },
     "/student_threads/{accountId}": {
       "schema": { "$ref": "#/entities/StudentThread" },
       "description": "Private thread metadata per verified student account ID (stu_01..stu_14)."
@@ -377,6 +440,10 @@
     "/student_threads/{accountId}/messages/{messageId}": {
       "schema": { "$ref": "#/entities/DirectMessage" },
       "description": "Private 1-on-1 messages between a verified student account and Ustazs."
+    },
+    "/student_threads/{accountId}/read_cursors/{readerKey}": {
+      "schema": { "$ref": "#/entities/ReadCursor" },
+      "description": "Last-read watermarks inside a private student-Ustaz thread."
     }
   }
 }

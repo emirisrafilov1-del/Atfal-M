@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { User } from 'firebase/auth';
-import { motion, useReducedMotion } from 'motion/react';
+import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
 import {
   BookOpen,
   CalendarDays,
@@ -130,6 +130,7 @@ function loadHomework(): HomeworkItem[] {
 export default function App() {
   const prefersReduced = useReducedMotion();
   const [activeTab, setActiveTab] = useState<AppTab>('schedule');
+  const [isInsideOpenChat, setIsInsideOpenChat] = useState(false);
   const [subjectHint, setSubjectHint] = useState<string | null>(null);
 
   const schedule = INITIAL_SCHEDULE_5M;
@@ -422,11 +423,22 @@ export default function App() {
 
   const handleSelectTab = useCallback((tab: AppTab) => {
     setActiveTab(tab);
+    if (tab !== 'chat') {
+      setIsInsideOpenChat(false);
+    }
     window.scrollTo({ top: 0, behavior: 'smooth' });
   }, []);
 
+  const isChatTab = activeTab === 'chat';
+
   return (
-    <div className="min-h-screen relative flex flex-col overflow-x-clip text-[#0E2954] dark:text-slate-100">
+    <div
+      className={
+        isChatTab
+          ? 'h-[100dvh] relative flex flex-col overflow-hidden text-[#0E2954] dark:text-slate-100'
+          : 'min-h-screen relative flex flex-col overflow-x-clip text-[#0E2954] dark:text-slate-100'
+      }
+    >
       <SchoolBackdrop
         theme={activeTheme}
         showDecorations={settings.showDecorations}
@@ -434,7 +446,8 @@ export default function App() {
         animationIntensity={effectiveIntensity}
       />
 
-      {/* Sticky Top Navigation Bar (Poster-matched blue-gold trim, stays at top on desktop while scrolling) */}
+      {/* Sticky Top Navigation Bar (hidden on full-screen Chat tab so only bottom tabs remain) */}
+      {!isChatTab && (
       <header className="sticky top-0 z-30 border-b-[2.5px] border-[#1D4ED8]/75 dark:border-slate-700 bg-[#FFFDF5]/95 dark:bg-slate-900/95 backdrop-blur-md">
         <div className="max-w-6xl mx-auto px-3 sm:px-6 h-14 lg:h-16 flex items-center justify-between gap-2 lg:gap-4">
           {/* Zone 1: Brand Wordmark + golden 5М poster pill + subtle live clock */}
@@ -530,15 +543,20 @@ export default function App() {
           </div>
         </div>
       </header>
+      )}
 
       {/* Main Content */}
       <main
         id="top"
-        className="relative z-10 flex-1 min-w-0 max-w-6xl w-full mx-auto px-3 sm:px-6 py-4 sm:py-8"
+        className={
+          isChatTab
+            ? 'relative z-10 flex-1 min-h-0 min-w-0 w-full flex flex-col overflow-hidden'
+            : 'relative z-10 flex-1 min-w-0 max-w-6xl w-full mx-auto px-3 sm:px-6 py-4 sm:py-8'
+        }
       >
-        <PWAInstallBanner hidden={activeTab === 'schedule'} />
+        {!isChatTab && <PWAInstallBanner hidden={activeTab === 'schedule'} />}
 
-        {authNotice && activeTab !== 'gradebook' && (
+        {authNotice && activeTab !== 'gradebook' && !isChatTab && (
           <div className="mb-6 p-3.5 rounded-2xl bg-[#FEF2F2] border border-[#FCA5A5] text-[#991B1B] text-sm flex items-center justify-between gap-3">
             <span>{authNotice}</span>
             <button
@@ -562,6 +580,11 @@ export default function App() {
           }
           animate={{ opacity: 1, y: 0, scale: 1 }}
           transition={{ duration: isPlayful ? 0.22 : 0.14 }}
+          className={
+            isChatTab
+              ? 'flex-1 min-h-0 w-full flex flex-col overflow-hidden'
+              : undefined
+          }
         >
           {activeTab === 'schedule' && (
             <ScheduleView
@@ -637,9 +660,18 @@ export default function App() {
             <ChatView
               hasToken={hasToken}
               frameColorHex={activeTheme.frameOuterHex}
+              theme={activeTheme}
+              schoolName={settings.schoolName}
+              className={settings.className}
               enableAnimations={settings.enableAnimations}
               animationIntensity={effectiveIntensity}
               borderStyle={settings.borderStyle}
+              enableSound={settings.enableSound}
+              onToggleSound={() =>
+                handleUpdateSettings({ enableSound: !settings.enableSound })
+              }
+              onOpenChatChange={setIsInsideOpenChat}
+              onNavigateTab={handleSelectTab}
             />
           )}
 
@@ -658,27 +690,44 @@ export default function App() {
       </main>
 
       {/* Clean Footer with safe bottom spacing above mobile/tablet dock */}
-      <footer className="relative z-10 border-t border-[#DCE8F5] dark:border-slate-800 bg-[#FFFDF5]/85 dark:bg-slate-900/85 pt-4 pb-24 lg:pb-4 px-4 sm:px-6">
-        <div className="max-w-6xl mx-auto flex flex-col sm:flex-row items-center justify-between gap-2 text-center sm:text-left text-xs text-[#475569] dark:text-slate-400">
-          <span>
-            Онлайн-школа {settings.schoolName} · {settings.className}
-          </span>
-          <span>
-            Расписание онлайн-уроков, дневник ДЗ и журнал с Google Таблицами
-          </span>
-        </div>
-      </footer>
+      {!isChatTab && (
+        <footer className="relative z-10 border-t border-[#DCE8F5] dark:border-slate-800 bg-[#FFFDF5]/85 dark:bg-slate-900/85 pt-4 pb-24 lg:pb-4 px-4 sm:px-6">
+          <div className="max-w-6xl mx-auto flex flex-col sm:flex-row items-center justify-between gap-2 text-center sm:text-left text-xs text-[#475569] dark:text-slate-400">
+            <span>
+              Онлайн-школа {settings.schoolName} · {settings.className}
+            </span>
+            <span>
+              Расписание онлайн-уроков, дневник ДЗ и журнал с Google Таблицами
+            </span>
+          </div>
+        </footer>
+      )}
 
-      {/* Fixed Bottom Dock Panel on Mobile & Tablet (< lg) in Poster Style */}
+      {/* Bottom Dock Tabs (Shown on full-screen Chat Selector; hidden inside an open chat so conversations fill 100% of the screen) */}
+      {(!isChatTab || !isInsideOpenChat) && (
       <nav
         aria-label="Нижняя док-панель"
-        className="lg:hidden no-print fixed bottom-2.5 inset-x-2 sm:inset-x-4 z-40 flex justify-center pointer-events-none pb-[env(safe-area-inset-bottom)]"
+        className={
+          isChatTab
+            ? 'no-print shrink-0 relative z-40 px-3 sm:px-6 pt-2 pb-[calc(0.5rem+env(safe-area-inset-bottom))] bg-[#FFFDF5]/95 dark:bg-slate-900/95 border-t border-[#0E2954]/15 dark:border-slate-800 backdrop-blur-md flex justify-center'
+            : 'lg:hidden no-print fixed bottom-2.5 inset-x-2 sm:inset-x-4 z-40 flex justify-center pointer-events-none pb-[env(safe-area-inset-bottom)]'
+        }
       >
         <div
-          className="pointer-events-auto w-full max-w-xl p-1 rounded-[1.4rem] border-[2.5px] border-[#1D4ED8] dark:border-slate-600 shadow-[0_10px_28px_rgba(14,41,84,0.22)]"
-          style={{ backgroundColor: activeTheme.frameOuterHex }}
+          className={
+            isChatTab
+              ? 'w-full max-w-2xl'
+              : 'pointer-events-auto w-full max-w-xl p-1 rounded-[1.4rem] border-[2.5px] border-[#1D4ED8] dark:border-slate-600 shadow-[0_10px_28px_rgba(14,41,84,0.22)]'
+          }
+          style={isChatTab ? undefined : { backgroundColor: activeTheme.frameOuterHex }}
         >
-          <div className="grid grid-cols-6 gap-0.5 sm:gap-1 p-1 rounded-[1.1rem] bg-[#FFFDF5]/95 dark:bg-slate-900/95 border-2 border-[#0E2954]/85 dark:border-slate-700 backdrop-blur-md">
+          <div
+            className={
+              isChatTab
+                ? 'grid grid-cols-6 gap-1 sm:gap-2'
+                : 'grid grid-cols-6 gap-0.5 sm:gap-1 p-1 rounded-[1.1rem] bg-[#FFFDF5]/95 dark:bg-slate-900/95 border-2 border-[#0E2954]/85 dark:border-slate-700 backdrop-blur-md'
+            }
+          >
             {(
               [
                 {
@@ -763,6 +812,7 @@ export default function App() {
           </div>
         </div>
       </nav>
+      )}
       <OfflineIndicator />
     </div>
   );

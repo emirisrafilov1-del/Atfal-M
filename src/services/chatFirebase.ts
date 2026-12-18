@@ -22,6 +22,7 @@ import {
   setDoc,
   Timestamp,
   updateDoc,
+  where,
   writeBatch,
 } from 'firebase/firestore';
 import firebaseConfig from '../../firebase-applet-config.json';
@@ -53,6 +54,7 @@ export const MAX_CHAT_TEXT_LENGTH = 1500;
 export const MAX_PREVIEW_LENGTH = 160;
 export const MAX_VOICE_SECONDS = 60;
 export const MAX_AUDIO_DATA_URL_LENGTH = 260000;
+export const MAX_IMAGE_DATA_URL_LENGTH = 320000;
 export const DEFAULT_USTAZ_NAME = 'Устаза Петимат Аюбовна (Математика)';
 
 export interface StudentAccountInfo {
@@ -245,8 +247,15 @@ export interface VoiceAttachment {
   audioDurationSec: number;
 }
 
+export interface ImageAttachment {
+  imageDataUrl: string;
+}
+
 const VALID_AUDIO_DATA_URL_RE =
   /^data:audio\/(webm|ogg|mp4|mpeg|aac|wav|x-m4a)([;][ a-zA-Z0-9_=+.,-]+)*;base64,[A-Za-z0-9+/=]+$/;
+
+const VALID_IMAGE_DATA_URL_RE =
+  /^data:image\/(jpeg|jpg|png|webp|gif);base64,[A-Za-z0-9+/=]+$/;
 
 function validateVoiceAttachment(
   voice?: VoiceAttachment
@@ -266,6 +275,22 @@ function validateVoiceAttachment(
     Math.min(MAX_VOICE_SECONDS, Math.round(voice.audioDurationSec || 1))
   );
   return { audioDataUrl: cleanUrl, audioDurationSec: duration };
+}
+
+function validateImageAttachment(
+  image?: ImageAttachment
+): ImageAttachment | undefined {
+  if (!image) return undefined;
+  const cleanUrl = image.imageDataUrl.trim();
+  if (cleanUrl.length < 30 || cleanUrl.length > MAX_IMAGE_DATA_URL_LENGTH) {
+    throw new Error(
+      'Фото получилось слишком большим даже после сжатия. Выберите изображение поменьше.'
+    );
+  }
+  if (!VALID_IMAGE_DATA_URL_RE.test(cleanUrl)) {
+    throw new Error('Поддерживаются только фото JPG, PNG, WebP или GIF.');
+  }
+  return { imageDataUrl: cleanUrl };
 }
 
 export function formatVoiceDuration(sec: number): string {
@@ -423,6 +448,8 @@ export interface BroadcastMessageItem {
   text: string;
   audioDataUrl?: string;
   audioDurationSec?: number;
+  imageDataUrl?: string;
+  editedAtMs?: number;
   createdAtMs: number;
 }
 
@@ -436,6 +463,8 @@ export interface GeneralMessageItem {
   text: string;
   audioDataUrl?: string;
   audioDurationSec?: number;
+  imageDataUrl?: string;
+  editedAtMs?: number;
   createdAtMs: number;
 }
 
@@ -450,7 +479,17 @@ export interface DirectMessageItem {
   text: string;
   audioDataUrl?: string;
   audioDurationSec?: number;
+  imageDataUrl?: string;
+  editedAtMs?: number;
   createdAtMs: number;
+}
+
+export interface ReadCursorItem {
+  readerKey: string;
+  readerRole: 'student' | 'ustaz';
+  readerUid: string;
+  readerName: string;
+  lastReadAtMs: number;
 }
 
 export interface StudentThreadSummary {
@@ -758,12 +797,14 @@ export async function sendGeneralMessage(params: {
   senderName: string;
   text: string;
   voice?: VoiceAttachment;
+  image?: ImageAttachment;
 }): Promise<void> {
   const user = await ensureChatAuth();
   const cleanName = sanitizeText(params.senderName, MAX_CHAT_NAME_LENGTH);
   const cleanText = sanitizeText(params.text, MAX_CHAT_TEXT_LENGTH);
   const validVoice = validateVoiceAttachment(params.voice);
-  if (!cleanText && !validVoice) return;
+  const validImage = validateImageAttachment(params.image);
+  if (!cleanText && !validVoice && !validImage) return;
   if (!cleanName) {
     throw new Error('Войдите в свой аккаунт, чтобы отправлять сообщения.');
   }
@@ -784,11 +825,35 @@ export async function sendGeneralMessage(params: {
             audioDurationSec: validVoice.audioDurationSec,
           }
         : {}),
+      ...(validImage ? { imageDataUrl: validImage.imageDataUrl } : {}),
       createdAt: serverTimestamp(),
     });
   } catch (err) {
     if (isPermissionDeniedError(err)) {
       handleFirestoreError(err, OperationType.CREATE, path);
+    }
+    throw err;
+  }
+}
+
+export async function editGeneralMessage(
+  messageId: string,
+  newText: string,
+  allowEmptyIfMedia = false
+): Promise<void> {
+  const cleanText = sanitizeText(newText, MAX_CHAT_TEXT_LENGTH);
+  if (!cleanText && !allowEmptyIfMedia) {
+    throw new Error('Текст сообщения не может быть пустым.');
+  }
+  const path = `channels/general/messages/${messageId}`;
+  try {
+    await updateDoc(doc(chatDb, 'channels', 'general', 'messages', messageId), {
+      text: cleanText,
+      editedAt: serverTimestamp(),
+    });
+  } catch (err) {
+    if (isPermissionDeniedError(err)) {
+      handleFirestoreError(err, OperationType.UPDATE, path);
     }
     throw err;
   }
@@ -809,14 +874,16 @@ export async function deleteGeneralMessage(messageId: string): Promise<void> {
 export async function sendBroadcastMessage(
   ustazName: string,
   text: string,
-  voice?: VoiceAttachment
+  voice?: VoiceAttachment,
+  image?: ImageAttachment
 ): Promise<void> {
   const user = await ensureChatAuth();
   const cleanName =
     sanitizeText(ustazName, MAX_CHAT_NAME_LENGTH) || DEFAULT_USTAZ_NAME;
   const cleanText = sanitizeText(text, MAX_CHAT_TEXT_LENGTH);
   const validVoice = validateVoiceAttachment(voice);
-  if (!cleanText && !validVoice) return;
+  const validImage = validateImageAttachment(image);
+  if (!cleanText && !validVoice && !validImage) return;
 
   const msgRef = doc(collection(chatDb, 'channels', 'broadcast', 'messages'));
   const path = `channels/broadcast/messages/${msgRef.id}`;
@@ -833,11 +900,38 @@ export async function sendBroadcastMessage(
             audioDurationSec: validVoice.audioDurationSec,
           }
         : {}),
+      ...(validImage ? { imageDataUrl: validImage.imageDataUrl } : {}),
       createdAt: serverTimestamp(),
     });
   } catch (err) {
     if (isPermissionDeniedError(err)) {
       handleFirestoreError(err, OperationType.CREATE, path);
+    }
+    throw err;
+  }
+}
+
+export async function editBroadcastMessage(
+  messageId: string,
+  newText: string,
+  allowEmptyIfMedia = false
+): Promise<void> {
+  const cleanText = sanitizeText(newText, MAX_CHAT_TEXT_LENGTH);
+  if (!cleanText && !allowEmptyIfMedia) {
+    throw new Error('Текст объявления не может быть пустым.');
+  }
+  const path = `channels/broadcast/messages/${messageId}`;
+  try {
+    await updateDoc(
+      doc(chatDb, 'channels', 'broadcast', 'messages', messageId),
+      {
+        text: cleanText,
+        editedAt: serverTimestamp(),
+      }
+    );
+  } catch (err) {
+    if (isPermissionDeniedError(err)) {
+      handleFirestoreError(err, OperationType.UPDATE, path);
     }
     throw err;
   }
@@ -863,10 +957,12 @@ export async function sendDirectMessage(params: {
   senderName: string;
   text: string;
   voice?: VoiceAttachment;
+  image?: ImageAttachment;
 }): Promise<void> {
   const user = await ensureChatAuth();
   const cleanText = sanitizeText(params.text, MAX_CHAT_TEXT_LENGTH);
   const validVoice = validateVoiceAttachment(params.voice);
+  const validImage = validateImageAttachment(params.image);
   const cleanStudentName = sanitizeText(
     params.targetStudentName,
     MAX_CHAT_NAME_LENGTH
@@ -877,7 +973,7 @@ export async function sendDirectMessage(params: {
     sanitizeText(params.senderName, MAX_CHAT_NAME_LENGTH) ||
     (params.senderRole === 'ustaz' ? cleanUstazName : cleanStudentName);
 
-  if (!cleanText && !validVoice) return;
+  if (!cleanText && !validVoice && !validImage) return;
   if (!cleanStudentName) {
     throw new Error('Выберите получателя.');
   }
@@ -890,13 +986,13 @@ export async function sendDirectMessage(params: {
 
   try {
     const existingThread = await getDoc(threadRef);
-    const voiceLabel = validVoice
+    const mediaTag = validVoice
       ? `🎤 Голосовое (${formatVoiceDuration(validVoice.audioDurationSec)})`
-      : '';
+      : validImage
+        ? '📷 Фото'
+        : '';
     const previewSource =
-      voiceLabel && cleanText
-        ? `${voiceLabel} · ${cleanText}`
-        : voiceLabel || cleanText;
+      mediaTag && cleanText ? `${mediaTag} · ${cleanText}` : mediaTag || cleanText;
     const preview = sanitizeText(previewSource, MAX_PREVIEW_LENGTH);
 
     const batch = writeBatch(chatDb);
@@ -936,6 +1032,7 @@ export async function sendDirectMessage(params: {
             audioDurationSec: validVoice.audioDurationSec,
           }
         : {}),
+      ...(validImage ? { imageDataUrl: validImage.imageDataUrl } : {}),
       createdAt: serverTimestamp(),
     });
 
@@ -943,6 +1040,33 @@ export async function sendDirectMessage(params: {
   } catch (err) {
     if (isPermissionDeniedError(err)) {
       handleFirestoreError(err, OperationType.CREATE, path);
+    }
+    throw err;
+  }
+}
+
+export async function editDirectMessage(
+  studentUid: string,
+  messageId: string,
+  newText: string,
+  allowEmptyIfMedia = false
+): Promise<void> {
+  const cleanText = sanitizeText(newText, MAX_CHAT_TEXT_LENGTH);
+  if (!cleanText && !allowEmptyIfMedia) {
+    throw new Error('Текст сообщения не может быть пустым.');
+  }
+  const path = `student_threads/${studentUid}/messages/${messageId}`;
+  try {
+    await updateDoc(
+      doc(chatDb, 'student_threads', studentUid, 'messages', messageId),
+      {
+        text: cleanText,
+        editedAt: serverTimestamp(),
+      }
+    );
+  } catch (err) {
+    if (isPermissionDeniedError(err)) {
+      handleFirestoreError(err, OperationType.UPDATE, path);
     }
     throw err;
   }
@@ -985,6 +1109,94 @@ export async function deleteDirectMessage(
   }
 }
 
+export async function upsertChannelReadCursor(
+  channelId: 'general' | 'broadcast',
+  params: {
+    readerKey: string;
+    readerRole: 'student' | 'ustaz';
+    readerName: string;
+  }
+): Promise<void> {
+  const user = await ensureChatAuth();
+  const cleanName = sanitizeText(params.readerName, MAX_CHAT_NAME_LENGTH);
+  if (!cleanName || !params.readerKey) return;
+  const cursorRef = doc(
+    chatDb,
+    'channels',
+    channelId,
+    'read_cursors',
+    params.readerKey
+  );
+  const path = `channels/${channelId}/read_cursors/${params.readerKey}`;
+  try {
+    const snap = await getDoc(cursorRef);
+    if (snap.exists()) {
+      await updateDoc(cursorRef, {
+        readerUid: user.uid,
+        readerName: cleanName,
+        lastReadAt: serverTimestamp(),
+      });
+    } else {
+      await setDoc(cursorRef, {
+        readerKey: params.readerKey,
+        readerRole: params.readerRole,
+        readerUid: user.uid,
+        readerName: cleanName,
+        lastReadAt: serverTimestamp(),
+      });
+    }
+  } catch (err) {
+    if (isPermissionDeniedError(err)) {
+      handleFirestoreError(err, OperationType.WRITE, path);
+    }
+    throw err;
+  }
+}
+
+export async function upsertDirectReadCursor(
+  studentUid: string,
+  params: {
+    readerKey: string;
+    readerRole: 'student' | 'ustaz';
+    readerName: string;
+  }
+): Promise<void> {
+  const user = await ensureChatAuth();
+  const cleanName = sanitizeText(params.readerName, MAX_CHAT_NAME_LENGTH);
+  if (!cleanName || !params.readerKey || !studentUid) return;
+  const cursorRef = doc(
+    chatDb,
+    'student_threads',
+    studentUid,
+    'read_cursors',
+    params.readerKey
+  );
+  const path = `student_threads/${studentUid}/read_cursors/${params.readerKey}`;
+  try {
+    const snap = await getDoc(cursorRef);
+    if (snap.exists()) {
+      await updateDoc(cursorRef, {
+        readerUid: user.uid,
+        readerName: cleanName,
+        lastReadAt: serverTimestamp(),
+      });
+    } else {
+      await setDoc(cursorRef, {
+        readerKey: params.readerKey,
+        readerRole: params.readerRole,
+        readerUid: user.uid,
+        readerName: cleanName,
+        lastReadAt: serverTimestamp(),
+      });
+    }
+  } catch (err) {
+    if (isPermissionDeniedError(err)) {
+      handleFirestoreError(err, OperationType.WRITE, path);
+    }
+    throw err;
+  }
+}
+
 export function subscribeGeneralMessages(
   onData: (items: GeneralMessageItem[]) => void,
   onError: (err: Error) => void
@@ -1018,6 +1230,10 @@ export function subscribeGeneralMessages(
                   audioDurationSec: Number(data.audioDurationSec || 1),
                 }
               : {}),
+            ...(typeof data.imageDataUrl === 'string' && data.imageDataUrl
+              ? { imageDataUrl: data.imageDataUrl }
+              : {}),
+            ...(data.editedAt ? { editedAtMs: toMillis(data.editedAt) } : {}),
             createdAtMs: toMillis(data.createdAt),
           };
         })
@@ -1067,6 +1283,10 @@ export function subscribeBroadcasts(
                   audioDurationSec: Number(data.audioDurationSec || 1),
                 }
               : {}),
+            ...(typeof data.imageDataUrl === 'string' && data.imageDataUrl
+              ? { imageDataUrl: data.imageDataUrl }
+              : {}),
+            ...(data.editedAt ? { editedAtMs: toMillis(data.editedAt) } : {}),
             createdAtMs: toMillis(data.createdAt),
           };
         })
@@ -1122,11 +1342,105 @@ export function subscribeStudentThreadMessages(
                   audioDurationSec: Number(data.audioDurationSec || 1),
                 }
               : {}),
+            ...(typeof data.imageDataUrl === 'string' && data.imageDataUrl
+              ? { imageDataUrl: data.imageDataUrl }
+              : {}),
+            ...(data.editedAt ? { editedAtMs: toMillis(data.editedAt) } : {}),
             createdAtMs: toMillis(data.createdAt),
           };
         })
         .reverse();
       onData(items);
+    },
+    (err) => {
+      if (isPermissionDeniedError(err)) {
+        try {
+          handleFirestoreError(err, OperationType.LIST, path);
+        } catch (wrapped) {
+          onError(wrapped instanceof Error ? wrapped : new Error(String(wrapped)));
+        }
+        return;
+      }
+      onError(err);
+    }
+  );
+}
+
+export function subscribeChannelReadCursors(
+  channelId: 'general' | 'broadcast',
+  onData: (cursors: ReadCursorItem[]) => void,
+  onError: (err: Error) => void
+): () => void {
+  const path = `channels/${channelId}/read_cursors`;
+  const q = query(
+    collection(chatDb, 'channels', channelId, 'read_cursors'),
+    where('readerRole', 'in', ['student', 'ustaz']),
+    limit(50)
+  );
+  return onSnapshot(
+    q,
+    (snap) => {
+      const cursors: ReadCursorItem[] = snap.docs
+        .map((d) => {
+          const data = d.data();
+          return {
+            readerKey: String(data.readerKey || d.id),
+            readerRole:
+              data.readerRole === 'ustaz'
+                ? ('ustaz' as const)
+                : ('student' as const),
+            readerUid: String(data.readerUid || ''),
+            readerName: String(data.readerName || 'Участник 5М'),
+            lastReadAtMs: toMillis(data.lastReadAt),
+          };
+        })
+        .sort((a, b) => b.lastReadAtMs - a.lastReadAtMs);
+      onData(cursors);
+    },
+    (err) => {
+      if (isPermissionDeniedError(err)) {
+        try {
+          handleFirestoreError(err, OperationType.LIST, path);
+        } catch (wrapped) {
+          onError(wrapped instanceof Error ? wrapped : new Error(String(wrapped)));
+        }
+        return;
+      }
+      onError(err);
+    }
+  );
+}
+
+export function subscribeDirectReadCursors(
+  studentUid: string,
+  onData: (cursors: ReadCursorItem[]) => void,
+  onError: (err: Error) => void
+): () => void {
+  const path = `student_threads/${studentUid}/read_cursors`;
+  const q = query(
+    collection(chatDb, 'student_threads', studentUid, 'read_cursors'),
+    where('readerRole', 'in', ['student', 'ustaz']),
+    limit(50)
+  );
+  return onSnapshot(
+    q,
+    (snap) => {
+      const cursors: ReadCursorItem[] = snap.docs
+        .map((d) => {
+          const data = d.data();
+          return {
+            readerKey: String(data.readerKey || d.id),
+            readerRole:
+              data.readerRole === 'ustaz'
+                ? ('ustaz' as const)
+                : ('student' as const),
+            readerUid: String(data.readerUid || ''),
+            readerName: String(data.readerName || 'Участник 5М'),
+            lastReadAtMs: toMillis(data.lastReadAt),
+          };
+        })
+        .sort((a, b) => b.lastReadAtMs - a.lastReadAtMs);
+      onData(cursors);
     },
     (err) => {
       if (isPermissionDeniedError(err)) {
@@ -1168,6 +1482,38 @@ export function subscribeAllStudentThreads(
         };
       });
       onData(threads);
+    },
+    (err) => {
+      if (isPermissionDeniedError(err)) {
+        try {
+          handleFirestoreError(err, OperationType.LIST, path);
+        } catch (wrapped) {
+          onError(wrapped instanceof Error ? wrapped : new Error(String(wrapped)));
+        }
+        return;
+      }
+      onError(err);
+    }
+  );
+}
+
+export function subscribeLoggedInStudentAccountIds(
+  onData: (accountIds: string[]) => void,
+  onError: (err: Error) => void
+): () => void {
+  const path = 'student_sessions';
+  const q = query(collection(chatDb, 'student_sessions'), limit(100));
+  return onSnapshot(
+    q,
+    (snap) => {
+      const ids = new Set<string>();
+      for (const d of snap.docs) {
+        const accountId = d.data()?.accountId;
+        if (typeof accountId === 'string' && accountId.trim()) {
+          ids.add(accountId.trim());
+        }
+      }
+      onData(Array.from(ids));
     },
     (err) => {
       if (isPermissionDeniedError(err)) {

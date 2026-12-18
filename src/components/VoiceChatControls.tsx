@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
 import { Pause, Play } from 'lucide-react';
 import { formatVoiceDuration } from '../services/chatFirebase';
 
@@ -31,10 +32,11 @@ interface VoiceBubblePlayerProps {
   durationSec?: number;
   isMine?: boolean;
   isUstaz?: boolean;
+  frameColorHex?: string;
 }
 
 const WAVE_PATTERN = [
-  32, 56, 44, 78, 92, 62, 48, 84, 70, 38, 66, 95, 58, 42, 74, 52, 36, 60,
+  28, 52, 40, 76, 94, 60, 44, 86, 68, 36, 64, 96, 54, 42, 74, 50, 34, 62, 46, 78,
 ];
 
 export const VoiceBubblePlayer: React.FC<VoiceBubblePlayerProps> = ({
@@ -42,7 +44,9 @@ export const VoiceBubblePlayer: React.FC<VoiceBubblePlayerProps> = ({
   durationSec = 1,
   isMine = false,
   isUstaz = false,
+  frameColorHex = '#FFE135',
 }) => {
+  const prefersReduced = useReducedMotion();
   const audioRef = useRef<HTMLAudioElement | null>(null);
   const [isPlaying, setIsPlaying] = useState(false);
   const [currentTime, setCurrentTime] = useState(0);
@@ -157,31 +161,53 @@ export const VoiceBubblePlayer: React.FC<VoiceBubblePlayerProps> = ({
   }
 
   return (
-    <div
-      className={`flex items-center gap-2.5 py-1.5 px-2.5 rounded-xl border ${
-        isMine
-          ? 'bg-[#FFFDF2] dark:bg-amber-950/50 border-[#FDE047] dark:border-amber-700/70'
-          : isUstaz
-            ? 'bg-[#EFF6FF] dark:bg-slate-900/70 border-[#BFDBFE] dark:border-sky-800/70'
-            : 'bg-[#F8FAFC] dark:bg-slate-900/70 border-[#E2E8F0] dark:border-slate-700'
-      } min-w-[215px] max-w-full`}
-    >
-      <button
+    <div className="flex items-center gap-2.5 py-1 min-w-[210px] sm:min-w-[245px] max-w-full">
+      <motion.button
         type="button"
+        whileHover={prefersReduced ? undefined : { scale: 1.07 }}
+        whileTap={prefersReduced ? undefined : { scale: 0.9 }}
+        transition={{ type: 'spring', stiffness: 500, damping: 24 }}
         onClick={togglePlay}
         aria-label={isPlaying ? 'Пауза' : 'Воспроизвести голосовое'}
-        className={`w-9 h-9 rounded-full flex items-center justify-center shrink-0 border-2 cursor-pointer transition-transform active:scale-95 ${
+        style={
           isMine
-            ? 'bg-[#FFE135] border-[#0E2954] text-[#0E2954]'
-            : 'bg-[#1D4ED8] border-[#0E2954]/80 text-white dark:bg-sky-500 dark:text-slate-950'
+            ? { backgroundColor: frameColorHex }
+            : undefined
+        }
+        className={`w-10 h-10 rounded-full flex items-center justify-center shrink-0 cursor-pointer border-2 transition-shadow shadow-2xs ${
+          isMine
+            ? 'border-[#0E2954] text-[#0E2954] dark:border-amber-300'
+            : isUstaz
+              ? 'bg-[#1D4ED8] border-[#0E2954] text-white dark:bg-sky-400 dark:border-sky-300 dark:text-slate-950'
+              : 'bg-[#E5F6FE] border-[#0E2954]/80 text-[#0E2954] dark:bg-slate-700 dark:border-slate-500 dark:text-sky-200'
         }`}
       >
-        {isPlaying ? (
-          <Pause className="w-4 h-4 fill-current" />
-        ) : (
-          <Play className="w-4 h-4 fill-current ml-0.5" />
-        )}
-      </button>
+        <AnimatePresence mode="wait" initial={false}>
+          {isPlaying ? (
+            <motion.span
+              key="pause"
+              initial={prefersReduced ? false : { scale: 0.5, opacity: 0 }}
+              animate={{ scale: 1, opacity: 1 }}
+              exit={prefersReduced ? undefined : { scale: 0.5, opacity: 0 }}
+              transition={{ duration: 0.14 }}
+              className="flex items-center justify-center"
+            >
+              <Pause className="w-4 h-4 fill-current" />
+            </motion.span>
+          ) : (
+            <motion.span
+              key="play"
+              initial={prefersReduced ? false : { scale: 0.5, opacity: 0 }}
+              animate={{ scale: 1, opacity: 1 }}
+              exit={prefersReduced ? undefined : { scale: 0.5, opacity: 0 }}
+              transition={{ duration: 0.14 }}
+              className="flex items-center justify-center ml-0.5"
+            >
+              <Play className="w-4 h-4 fill-current" />
+            </motion.span>
+          )}
+        </AnimatePresence>
+      </motion.button>
 
       <div className="flex-1 min-w-0 space-y-1">
         <div
@@ -196,27 +222,46 @@ export const VoiceBubblePlayer: React.FC<VoiceBubblePlayerProps> = ({
             const ratio = (e.clientX - rect.left) / Math.max(1, rect.width);
             handleSeek(ratio);
           }}
-          className="flex items-center gap-[3px] h-6 cursor-pointer select-none"
+          className="flex items-center gap-[2.5px] h-6 cursor-pointer select-none"
         >
           {WAVE_PATTERN.map((h, i) => {
             const filled = i < activeBars || (isPlaying && i === activeBars);
             return (
-              <span
+              <motion.span
                 key={i}
-                style={{ height: `${Math.max(22, h)}%` }}
+                animate={
+                  isPlaying && !prefersReduced
+                    ? {
+                        scaleY: [1, 0.7 + ((i % 4) * 0.14), 1],
+                      }
+                    : { scaleY: 1 }
+                }
+                transition={
+                  isPlaying && !prefersReduced
+                    ? {
+                        duration: 0.42 + (i % 3) * 0.12,
+                        repeat: Infinity,
+                        repeatType: 'reverse',
+                        delay: i * 0.025,
+                      }
+                    : { duration: 0.15 }
+                }
+                style={{ height: `${Math.max(24, h)}%`, originY: 0.5 }}
                 className={`flex-1 rounded-full transition-colors ${
                   filled
                     ? isMine
-                      ? 'bg-[#0E2954] dark:bg-amber-300'
-                      : 'bg-[#1D4ED8] dark:bg-sky-400'
-                    : 'bg-[#CBD5E1] dark:bg-slate-600'
+                      ? 'bg-[#1D4ED8] dark:bg-amber-300'
+                      : 'bg-[#0E2954] dark:bg-sky-400'
+                    : isMine
+                      ? 'bg-[#1D4ED8]/30 dark:bg-slate-600'
+                      : 'bg-[#0E2954]/20 dark:bg-slate-600'
                 }`}
               />
             );
           })}
         </div>
 
-        <div className="flex items-center justify-between text-[10.5px] font-bold text-[#475569] dark:text-slate-300">
+        <div className="flex items-center justify-between text-[11px] font-bold font-mono-tabular text-[#475569] dark:text-slate-300">
           <span>
             {isPlaying || currentTime > 0
               ? `${formatVoiceDuration(currentTime)} / ${formatVoiceDuration(
@@ -224,16 +269,80 @@ export const VoiceBubblePlayer: React.FC<VoiceBubblePlayerProps> = ({
                 )}`
               : formatVoiceDuration(totalDuration)}
           </span>
-          <button
+          <motion.button
             type="button"
+            whileTap={prefersReduced ? undefined : { scale: 0.9 }}
             onClick={cycleRate}
             title="Скорость воспроизведения"
-            className="px-1.5 py-0.5 rounded-md bg-white/80 dark:bg-slate-800 border border-[#CBD5E1] dark:border-slate-600 text-[10px] font-extrabold text-[#0E2954] dark:text-slate-200 cursor-pointer hover:bg-white"
+            className="px-1.5 py-0.5 rounded-md border border-[#0E2954]/20 dark:border-slate-600 bg-[#FFFDF5] dark:bg-slate-800 text-[10px] font-extrabold text-[#0E2954] dark:text-slate-200 cursor-pointer hover:bg-[#FFE135]/40 dark:hover:bg-slate-700 transition-colors"
           >
             {playbackRate}x
-          </button>
+          </motion.button>
         </div>
       </div>
+    </div>
+  );
+};
+
+interface LiveVoiceMeterProps {
+  stream: MediaStream | null;
+}
+
+export const LiveVoiceMeter: React.FC<LiveVoiceMeterProps> = ({ stream }) => {
+  const prefersReduced = useReducedMotion();
+  const [levels, setLevels] = useState<number[]>(() =>
+    Array.from({ length: 14 }, () => 0.25)
+  );
+
+  useEffect(() => {
+    if (!stream || prefersReduced) return;
+    let rafId = 0;
+    let ctx: AudioContext | null = null;
+    try {
+      const AudioCtx =
+        window.AudioContext ||
+        (window as unknown as { webkitAudioContext?: typeof AudioContext })
+          .webkitAudioContext;
+      if (!AudioCtx) return;
+      ctx = new AudioCtx();
+      const source = ctx.createMediaStreamSource(stream);
+      const analyser = ctx.createAnalyser();
+      analyser.fftSize = 32;
+      source.connect(analyser);
+      const data = new Uint8Array(analyser.frequencyBinCount);
+
+      const tick = () => {
+        analyser.getByteFrequencyData(data);
+        const next: number[] = [];
+        for (let i = 0; i < 14; i++) {
+          const val = data[i % data.length] || 0;
+          next.push(Math.max(0.2, Math.min(1, val / 165)));
+        }
+        setLevels(next);
+        rafId = window.requestAnimationFrame(tick);
+      };
+      tick();
+    } catch {
+      // Fallback gracefully when AudioContext is restricted
+    }
+    return () => {
+      if (rafId) window.cancelAnimationFrame(rafId);
+      if (ctx) {
+        ctx.close().catch(() => {});
+      }
+    };
+  }, [stream, prefersReduced]);
+
+  return (
+    <div className="flex items-center gap-[3px] h-5 px-1" aria-hidden="true">
+      {levels.map((lvl, idx) => (
+        <motion.span
+          key={idx}
+          animate={{ scaleY: lvl }}
+          transition={{ duration: 0.08 }}
+          className="w-[3px] h-full rounded-full bg-rose-500 dark:bg-rose-400 origin-center"
+        />
+      ))}
     </div>
   );
 };
