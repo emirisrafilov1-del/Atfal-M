@@ -1,147 +1,558 @@
 import React from 'react';
 
+export type StickerCategory = 'bubble' | 'greeting' | 'study' | 'praise' | 'subject';
+
 export interface SchoolStickerDef {
   id: string;
   label: string;
-  category: 'greeting' | 'study' | 'praise' | 'school';
-  bgGrad: [string, string];
-  border: string;
+  category: StickerCategory;
+  style: 'bubble' | 'circle';
+  /** Ring / accent color for circle badges, or text stroke color for bubbles */
+  accent: string;
+  /** Main caption color inside circle badges */
   textColor: string;
-  subText?: string;
+  /** Optional Arabic phrase rendered prominently above the Russian translation */
+  arabic?: string;
+  /** Optional font size override for longer Russian text */
+  fontSize?: number;
 }
 
+/**
+ * Official ATFAL School sticker library matching both logo packs:
+ * 1) Speech-bubble "ATFAL school" logo stickers (blue glossy bubble + teal-outlined white text)
+ * 2) Round "SCHOOL ATFAL" badge stickers (white circle + colored ring + orange/green logo crown)
+ */
 export const SCHOOL_STICKERS: SchoolStickerDef[] = [
+  // === PACK 1: Speech-bubble "ATFAL school" logo stickers ===
   {
-    id: 'salam',
-    label: 'Ассаляму\nалейкум!',
+    id: 'atfal_start',
+    label: 'Начинаем урок,\nбиизниллях',
+    category: 'bubble',
+    style: 'bubble',
+    accent: '#0F6B7A',
+    textColor: '#FFFFFF',
+    fontSize: 10.6,
+  },
+  {
+    id: 'atfal_end',
+    label: 'Урок\nзакончился',
+    category: 'bubble',
+    style: 'bubble',
+    accent: '#0F6B7A',
+    textColor: '#FFFFFF',
+    fontSize: 12,
+  },
+  {
+    id: 'atfal_salam',
+    label: 'Ассаляму алейкум\nуа рахматуЛлахи\nуа баракятух',
+    category: 'bubble',
+    style: 'bubble',
+    accent: '#0F6B7A',
+    textColor: '#FFFFFF',
+    fontSize: 9,
+  },
+  {
+    id: 'atfal_waalaykum',
+    label: 'Уа алейкумуссалям\nуа рахматуЛлахи\nуа баракятух',
+    category: 'bubble',
+    style: 'bubble',
+    accent: '#0F6B7A',
+    textColor: '#FFFFFF',
+    fontSize: 8.7,
+  },
+  {
+    id: 'atfal_hw',
+    label: 'Домашнее\nзадание',
+    category: 'bubble',
+    style: 'bubble',
+    accent: '#0F6B7A',
+    textColor: '#FFFFFF',
+    fontSize: 12.2,
+  },
+  {
+    id: 'atfal_umnichka',
+    label: 'Умничка!',
+    category: 'bubble',
+    style: 'bubble',
+    accent: '#0F6B7A',
+    textColor: '#FFFFFF',
+    fontSize: 14.8,
+  },
+  {
+    id: 'atfal_barak',
+    label: 'БаракаЛлаху\nфикум!',
+    category: 'bubble',
+    style: 'bubble',
+    accent: '#0F6B7A',
+    textColor: '#FFFFFF',
+    fontSize: 11.4,
+  },
+  {
+    id: 'atfal_wafikum',
+    label: 'Уа фикум!',
+    category: 'bubble',
+    style: 'bubble',
+    accent: '#0F6B7A',
+    textColor: '#FFFFFF',
+    fontSize: 14.2,
+  },
+
+  // === PACK 2: Round "SCHOOL ATFAL" badge stickers — Greetings & Duas ===
+  {
+    id: 'wa_alaykum_ar',
+    arabic: 'وَعَلَيْكُمُ السَّلَامُ\nوَرَحْمَةُ اللَّهِ وَبَرَكَاتُهُ',
+    label: 'Уа ‘алейкумуссалям\nуа рахматуЛлахи\nуа баракятух!',
     category: 'greeting',
-    bgGrad: ['#10B981', '#059669'],
-    border: '#065F46',
-    textColor: '#FFFFFF',
-    subText: '5М',
+    style: 'circle',
+    accent: '#D97706',
+    textColor: '#92400E',
+    fontSize: 6.4,
   },
   {
-    id: 'mashaallah',
-    label: 'МашаАллах!',
-    category: 'praise',
-    bgGrad: ['#FFE135', '#F59E0B'],
-    border: '#92400E',
-    textColor: '#0E2954',
-    subText: '✨',
-  },
-  {
-    id: 'jazakallah',
-    label: 'Джазакаллаху\nхайран!',
+    id: 'salam_ar',
+    arabic: 'السَّلَامُ عَلَيْكُمْ\nوَرَحْمَةُ اللَّهِ وَبَرَكَاتُهُ',
+    label: 'Ассаляму ‘алейкум\nуа рахматуЛлахи\nуа баракятух!',
     category: 'greeting',
-    bgGrad: ['#14B8A6', '#0284C7'],
-    border: '#0F766E',
-    textColor: '#FFFFFF',
-    subText: '❤',
+    style: 'circle',
+    accent: '#D97706',
+    textColor: '#92400E',
+    fontSize: 6.4,
   },
   {
-    id: 'barakallah',
-    label: 'Баракаллаху\nфик!',
-    category: 'praise',
-    bgGrad: ['#8B5CF6', '#6366F1'],
-    border: '#4338CA',
-    textColor: '#FFFFFF',
-    subText: '✦',
+    id: 'jazakallah_ar',
+    arabic: 'جزاك اللهُ خيرًا',
+    label: 'ДжазакаЛлаху\nхайран!',
+    category: 'greeting',
+    style: 'circle',
+    accent: '#EA580C',
+    textColor: '#7C2D12',
+    fontSize: 7.4,
   },
   {
-    id: 'five',
-    label: 'Пятёрка!',
-    category: 'praise',
-    bgGrad: ['#FFD43B', '#FB923C'],
-    border: '#0E2954',
-    textColor: '#0E2954',
-    subText: '5',
+    id: 'wa_iyyaki_ar',
+    arabic: 'وإيّاك',
+    label: 'Уа ийяки!',
+    category: 'greeting',
+    style: 'circle',
+    accent: '#FB923C',
+    textColor: '#9A3412',
+    fontSize: 8.5,
   },
   {
-    id: 'well_done',
-    label: 'Молодец!',
-    category: 'praise',
-    bgGrad: ['#38BDF8', '#1D4ED8'],
-    border: '#0E2954',
-    textColor: '#FFFFFF',
-    subText: '★',
+    id: 'barak_fiki_ar',
+    arabic: 'بارك الله فيك',
+    label: 'БаракаЛлаху фики',
+    category: 'greeting',
+    style: 'circle',
+    accent: '#D97706',
+    textColor: '#78350F',
+    fontSize: 7.6,
   },
   {
-    id: 'hw_done',
-    label: 'ДЗ сделано!',
+    id: 'wafiki_ar',
+    arabic: 'وفيك بارك الله',
+    label: 'Уа фики баракаЛлах',
+    category: 'greeting',
+    style: 'circle',
+    accent: '#F59E0B',
+    textColor: '#78350F',
+    fontSize: 7.2,
+  },
+  {
+    id: 'alhamdulillah_ar',
+    arabic: 'الْحَمْدُ لِلَّه',
+    label: 'АльхамдулиЛлях',
+    category: 'greeting',
+    style: 'circle',
+    accent: '#65A30D',
+    textColor: '#365314',
+    fontSize: 7.6,
+  },
+
+  // === Lessons & School Life ===
+  {
+    id: 'work_end',
+    label: 'Рабочий день\nзакончен',
     category: 'study',
-    bgGrad: ['#22C55E', '#15803D'],
-    border: '#14532D',
-    textColor: '#FFFFFF',
-    subText: '✓',
+    style: 'circle',
+    accent: '#22C55E',
+    textColor: '#16A34A',
+    fontSize: 10.6,
   },
   {
-    id: 'study',
-    label: 'Учу уроки',
-    category: 'study',
-    bgGrad: ['#60A5FA', '#2563EB'],
-    border: '#1E3A8A',
-    textColor: '#FFFFFF',
-    subText: '5М',
-  },
-  {
-    id: 'got_it',
-    label: 'Понял!',
-    category: 'school',
-    bgGrad: ['#0EA5E9', '#0369A1'],
-    border: '#0C4A6E',
-    textColor: '#FFFFFF',
-    subText: 'ОК',
-  },
-  {
-    id: 'question',
-    label: 'Есть вопрос',
-    category: 'school',
-    bgGrad: ['#FB7185', '#E11D48'],
-    border: '#881337',
-    textColor: '#FFFFFF',
-    subText: '?',
-  },
-  {
-    id: 'lesson_soon',
-    label: 'Скоро урок!',
-    category: 'school',
-    bgGrad: ['#FBBF24', '#EA580C'],
-    border: '#7C2D12',
-    textColor: '#FFFFFF',
-    subText: '!',
-  },
-  {
-    id: 'break_time',
-    label: 'Перемена!',
-    category: 'school',
-    bgGrad: ['#F9A8D4', '#EC4899'],
-    border: '#9D174D',
-    textColor: '#FFFFFF',
-    subText: '☕',
-  },
-  {
-    id: 'thanks',
-    label: 'Спасибо!',
+    id: 'friday_kahf',
+    label: 'Сегодня пятница.\nЧитайте суру\n«Аль-Кахф»',
     category: 'greeting',
-    bgGrad: ['#F43F5E', '#FB7185'],
-    border: '#9F1239',
-    textColor: '#FFFFFF',
-    subText: '♡',
+    style: 'circle',
+    accent: '#4ADE80',
+    textColor: '#15803D',
+    fontSize: 8.6,
   },
   {
-    id: 'good_luck',
-    label: 'Удачи!',
+    id: 'thursday_fast',
+    label: 'Сегодня четверг.\nСунна — держать\nПОСТ',
+    category: 'greeting',
+    style: 'circle',
+    accent: '#F97316',
+    textColor: '#EA580C',
+    fontSize: 8.7,
+  },
+  {
+    id: 'monday_fast',
+    label: 'Сегодня\nпонедельник.\nСунна — держать\nПОСТ',
+    category: 'greeting',
+    style: 'circle',
+    accent: '#22C55E',
+    textColor: '#EA580C',
+    fontSize: 8.2,
+  },
+  {
+    id: 'where_all',
+    label: 'Где все?',
+    category: 'study',
+    style: 'circle',
+    accent: '#84CC16',
+    textColor: '#15803D',
+    fontSize: 14.5,
+  },
+  {
+    id: 'join_lesson',
+    label: 'Заходим\nна урок!',
+    category: 'study',
+    style: 'circle',
+    accent: '#65A30D',
+    textColor: '#16A34A',
+    fontSize: 13.5,
+  },
+  {
+    id: 'lesson_end_c',
+    label: 'Урок\nзакончился',
+    category: 'study',
+    style: 'circle',
+    accent: '#4ADE80',
+    textColor: '#15803D',
+    fontSize: 12.2,
+  },
+  {
+    id: 'hw_on_time',
+    label: 'Сдаем ДЗ\nвовремя!',
+    category: 'study',
+    style: 'circle',
+    accent: '#22C55E',
+    textColor: '#16A34A',
+    fontSize: 12.2,
+  },
+  {
+    id: 'no_lesson',
+    label: 'Урока\nне будет',
+    category: 'study',
+    style: 'circle',
+    accent: '#10B981',
+    textColor: '#15803D',
+    fontSize: 13.2,
+  },
+  {
+    id: 'holidays',
+    label: 'Каникулы!',
+    category: 'study',
+    style: 'circle',
+    accent: '#14B8A6',
+    textColor: '#0F766E',
+    fontSize: 13.4,
+  },
+  {
+    id: 'break_c',
+    label: 'Перемена',
+    category: 'study',
+    style: 'circle',
+    accent: '#22C55E',
+    textColor: '#15803D',
+    fontSize: 13.8,
+  },
+  {
+    id: 'new_topic',
+    label: 'Новая\nтема',
+    category: 'study',
+    style: 'circle',
+    accent: '#EF4444',
+    textColor: '#DC2626',
+    fontSize: 15,
+  },
+  {
+    id: 'control_work',
+    label: 'Контрольная\nработа',
+    category: 'study',
+    style: 'circle',
+    accent: '#9333EA',
+    textColor: '#7E22CE',
+    fontSize: 10.6,
+  },
+  {
+    id: 'hw_deadline_over',
+    label: 'Срок сдачи\nдомашнего\nзадания\nокончен!',
+    category: 'study',
+    style: 'circle',
+    accent: '#EF4444',
+    textColor: '#DC2626',
+    fontSize: 9.2,
+  },
+  {
+    id: 'write_hw',
+    label: 'ДЗ записываем\nв дневник\nНА УРОКЕ',
+    category: 'study',
+    style: 'circle',
+    accent: '#22C55E',
+    textColor: '#15803D',
+    fontSize: 9.4,
+  },
+  {
+    id: 'no_spam',
+    label: 'Не засоряем\nЧАТ',
+    category: 'study',
+    style: 'circle',
+    accent: '#10B981',
+    textColor: '#059669',
+    fontSize: 11.4,
+  },
+  {
+    id: 'dont_be_late',
+    label: 'Не\nопаздывайте!',
+    category: 'study',
+    style: 'circle',
+    accent: '#EC4899',
+    textColor: '#DB2777',
+    fontSize: 11.4,
+  },
+  {
+    id: 'fri_sat_off',
+    label: 'Пт–Сб\nвыходные',
+    category: 'study',
+    style: 'circle',
+    accent: '#65A30D',
+    textColor: '#4D7C0F',
+    fontSize: 12.6,
+  },
+
+  // === Praise & Motivation ===
+  {
+    id: 'molodcy',
+    label: 'Молодцы!',
     category: 'praise',
-    bgGrad: ['#4F46E5', '#7C3AED'],
-    border: '#312E81',
-    textColor: '#FFFFFF',
-    subText: '5М',
+    style: 'circle',
+    accent: '#16A34A',
+    textColor: '#15803D',
+    fontSize: 14,
+  },
+  {
+    id: 'umnichki',
+    label: 'Умнички!',
+    category: 'praise',
+    style: 'circle',
+    accent: '#22C55E',
+    textColor: '#15803D',
+    fontSize: 14,
+  },
+  {
+    id: 'umnichka_c',
+    label: 'Умничка!',
+    category: 'praise',
+    style: 'circle',
+    accent: '#4ADE80',
+    textColor: '#15803D',
+    fontSize: 14,
+  },
+  {
+    id: 'staraysya',
+    label: 'Старайся!',
+    category: 'praise',
+    style: 'circle',
+    accent: '#F59E0B',
+    textColor: '#D97706',
+    fontSize: 13.8,
+  },
+  {
+    id: 'staraytes',
+    label: 'Старайтесь!',
+    category: 'praise',
+    style: 'circle',
+    accent: '#F59E0B',
+    textColor: '#EA580C',
+    fontSize: 12.6,
+  },
+  {
+    id: 'write_better',
+    label: 'Пишите\nлучше!',
+    category: 'praise',
+    style: 'circle',
+    accent: '#FACC15',
+    textColor: '#CA8A04',
+    fontSize: 13.2,
+  },
+  {
+    id: 'read_well',
+    label: 'Все читали\nхорошо!\nМолодцы!',
+    category: 'praise',
+    style: 'circle',
+    accent: '#F59E0B',
+    textColor: '#D97706',
+    fontSize: 10.6,
+  },
+  {
+    id: 'love_you_too',
+    label: 'Я вас\nтоже\nлюблю!',
+    category: 'praise',
+    style: 'circle',
+    accent: '#F59E0B',
+    textColor: '#059669',
+    fontSize: 12.2,
+  },
+
+  // === Subjects ("Сейчас …") ===
+  {
+    id: 'now_math',
+    label: 'Сейчас\nматематика',
+    category: 'subject',
+    style: 'circle',
+    accent: '#EF4444',
+    textColor: '#DC2626',
+    fontSize: 11.4,
+  },
+  {
+    id: 'now_history',
+    label: 'Сейчас\nистория',
+    category: 'subject',
+    style: 'circle',
+    accent: '#A855F7',
+    textColor: '#7E22CE',
+    fontSize: 12.4,
+  },
+  {
+    id: 'now_geo',
+    label: 'Сейчас\nгеография',
+    category: 'subject',
+    style: 'circle',
+    accent: '#F43F5E',
+    textColor: '#E11D48',
+    fontSize: 11.6,
+  },
+  {
+    id: 'now_bio',
+    label: 'Сейчас\nбиология',
+    category: 'subject',
+    style: 'circle',
+    accent: '#F43F5E',
+    textColor: '#E11D48',
+    fontSize: 12,
+  },
+  {
+    id: 'now_physics',
+    label: 'Сейчас\nфизика',
+    category: 'subject',
+    style: 'circle',
+    accent: '#EC4899',
+    textColor: '#DB2777',
+    fontSize: 12.6,
+  },
+  {
+    id: 'now_chem',
+    label: 'Сейчас\nхимия',
+    category: 'subject',
+    style: 'circle',
+    accent: '#F472B6',
+    textColor: '#DB2777',
+    fontSize: 12.6,
+  },
+  {
+    id: 'now_algebra',
+    label: 'Сейчас\nалгебра',
+    category: 'subject',
+    style: 'circle',
+    accent: '#EC4899',
+    textColor: '#DB2777',
+    fontSize: 12.2,
+  },
+  {
+    id: 'now_geom',
+    label: 'Сейчас\nгеометрия',
+    category: 'subject',
+    style: 'circle',
+    accent: '#EC4899',
+    textColor: '#DB2777',
+    fontSize: 11.4,
+  },
+  {
+    id: 'now_lit',
+    label: 'Сейчас\nлитература',
+    category: 'subject',
+    style: 'circle',
+    accent: '#E11D48',
+    textColor: '#BE123C',
+    fontSize: 11.2,
+  },
+  {
+    id: 'now_russian',
+    label: 'Сейчас\nрусский\nязык',
+    category: 'subject',
+    style: 'circle',
+    accent: '#F43F5E',
+    textColor: '#BE123C',
+    fontSize: 11.4,
+  },
+  {
+    id: 'now_english',
+    label: 'Сейчас\nанглийский\nязык',
+    category: 'subject',
+    style: 'circle',
+    accent: '#F43F5E',
+    textColor: '#BE123C',
+    fontSize: 10.6,
+  },
+  {
+    id: 'now_reading',
+    label: 'Сейчас\nчтение',
+    category: 'subject',
+    style: 'circle',
+    accent: '#EC4899',
+    textColor: '#BE123C',
+    fontSize: 12.6,
+  },
+  {
+    id: 'now_world',
+    label: 'Сейчас\nокружающий\nмир',
+    category: 'subject',
+    style: 'circle',
+    accent: '#E11D48',
+    textColor: '#BE123C',
+    fontSize: 10.2,
   },
 ];
+
+// Backward-compatible aliases so any older messages already stored in Firestore still render cleanly
+const LEGACY_STICKER_ALIASES: Record<string, string> = {
+  salam: 'atfal_salam',
+  mashaallah: 'atfal_umnichka',
+  jazakallah: 'jazakallah_ar',
+  barakallah: 'atfal_barak',
+  five: 'molodcy',
+  well_done: 'atfal_umnichka',
+  hw_done: 'hw_on_time',
+  study: 'atfal_start',
+  got_it: 'atfal_wafikum',
+  question: 'where_all',
+  lesson_soon: 'join_lesson',
+  break_time: 'break_c',
+  thanks: 'jazakallah_ar',
+  good_luck: 'staraysya',
+};
 
 export const SCHOOL_STICKER_MAP = new Map<string, SchoolStickerDef>(
   SCHOOL_STICKERS.map((s) => [s.id, s])
 );
+
+for (const [oldId, newId] of Object.entries(LEGACY_STICKER_ALIASES)) {
+  const target = SCHOOL_STICKER_MAP.get(newId);
+  if (target) SCHOOL_STICKER_MAP.set(oldId, target);
+}
 
 export function encodeStickerMessage(stickerId: string): string {
   return `[[STICKER:${stickerId}]]`;
@@ -154,271 +565,297 @@ export function parseStickerIdFromText(text: string): string | null {
   return SCHOOL_STICKER_MAP.has(id) ? id : null;
 }
 
-function renderStickerEmblem(id: string) {
-  switch (id) {
-    case 'salam':
-      return (
+/**
+ * Shared mini "SCHOOL / ATFAL" orange-and-green logo crown used at the top of round badges.
+ */
+const SchoolAtfalCrown: React.FC = () => (
+  <g transform="translate(60, 17)">
+    {/* Tiny drop-shadow backdrop */}
+    <text
+      x="0"
+      y="3.5"
+      textAnchor="middle"
+      fontSize="14.6"
+      fontWeight="900"
+      fontFamily="'Nunito', system-ui, sans-serif"
+      fill="#7C2D12"
+      stroke="#7C2D12"
+      strokeWidth="3.2"
+      strokeLinejoin="round"
+      style={{ paintOrder: 'stroke' }}
+    >
+      SCHOOL
+    </text>
+    {/* Warm glossy orange SCHOOL */}
+    <text
+      x="0"
+      y="2.5"
+      textAnchor="middle"
+      fontSize="14.6"
+      fontWeight="900"
+      fontFamily="'Nunito', system-ui, sans-serif"
+      fill="#FB923C"
+      stroke="#9A3412"
+      strokeWidth="2.4"
+      strokeLinejoin="round"
+      style={{ paintOrder: 'stroke' }}
+    >
+      SCHOOL
+    </text>
+    {/* Bright green ATFAL subtitle perched right underneath */}
+    <text
+      x="0"
+      y="10.5"
+      textAnchor="middle"
+      fontSize="7.4"
+      fontWeight="900"
+      letterSpacing="1.2"
+      fontFamily="'Nunito', system-ui, sans-serif"
+      fill="#22C55E"
+      stroke="#14532D"
+      strokeWidth="1.6"
+      strokeLinejoin="round"
+      style={{ paintOrder: 'stroke' }}
+    >
+      ATFAL
+    </text>
+  </g>
+);
+
+/**
+ * Authentic sky-blue glossy "ATFAL school" speech bubble logo matching the first screenshot.
+ */
+const AtfalSpeechBubbleSticker: React.FC<{
+  def: SchoolStickerDef;
+  size: 'picker' | 'chat';
+}> = ({ def, size }) => {
+  const lines = def.label.split('\n');
+  const fs = def.fontSize ?? 11;
+  const lineHeight = fs * 1.16;
+  const gradId = `atfal-bub-${def.id}-${size}`;
+  const startY = lines.length === 1 ? 94 : lines.length === 2 ? 89 : 84;
+
+  return (
+    <svg
+      viewBox="0 0 128 118"
+      className={
+        size === 'picker'
+          ? 'w-full h-full drop-shadow-xs select-none'
+          : 'w-36 h-34 sm:w-44 sm:h-40 drop-shadow-md select-none'
+      }
+      role="img"
+      aria-label={def.label.replace(/\n/g, ' ')}
+    >
+      <defs>
+        <linearGradient id={gradId} x1="0%" y1="0%" x2="0%" y2="100%">
+          <stop offset="0%" stopColor="#9EDAF7" />
+          <stop offset="35%" stopColor="#EBF8FF" />
+          <stop offset="72%" stopColor="#FFFFFF" />
+          <stop offset="100%" stopColor="#B8E4FA" />
+        </linearGradient>
+      </defs>
+
+      {/* Main glossy sky-blue speech bubble */}
+      <path
+        d="M28 12 H100 Q114 12 114 26 V52 Q114 66 100 66 H78 L66 76 L67 66 H28 Q14 66 14 52 V26 Q14 12 28 12 Z"
+        fill={`url(#${gradId})`}
+        stroke="#4B6B82"
+        strokeWidth="2.4"
+        strokeLinejoin="round"
+      />
+      {/* Offset double-outline playful wireframe accent */}
+      <path
+        d="M24 18 H98 Q110 18 110 30 V50 Q110 62 98 62 H24 Q12 62 12 50 V30 Q12 18 24 18 Z"
+        fill="none"
+        stroke="#64748B"
+        strokeWidth="1.2"
+        opacity="0.55"
+      />
+      {/* Glossy top sheen highlight */}
+      <path
+        d="M28 16 H99 Q109 16 109 25 V27 Q76 33 19 27 V25 Q19 16 28 16 Z"
+        fill="#FFFFFF"
+        opacity="0.65"
+      />
+
+      {/* Tiny green pencil forming "A" */}
+      <g transform="translate(27, 25)">
+        {/* Notebook paper under pencil */}
+        <polygon points="-2,23 15,23 18,28 -5,28" fill="#FEF08A" stroke="#475569" strokeWidth="1" />
+        {/* Pencil body */}
+        <path
+          d="M6 0 L13 21 H9.5 L6 9 L2.5 21 H-1 Z"
+          fill="#65A30D"
+          stroke="#1E293B"
+          strokeWidth="1.2"
+          strokeLinejoin="round"
+        />
+        <rect x="2" y="13" width="8" height="3" fill="#FEF08A" />
+      </g>
+
+      {/* Bold green-outlined "TFAL" */}
+      <text
+        x="43"
+        y="46"
+        fontSize="20.5"
+        fontWeight="900"
+        fontFamily="'Nunito', system-ui, sans-serif"
+        fill="#84CC16"
+        stroke="#1E293B"
+        strokeWidth="2.1"
+        strokeLinejoin="round"
+        style={{ paintOrder: 'stroke' }}
+        letterSpacing="-0.5"
+      >
+        TFAL
+      </text>
+
+      {/* Small "school" text + tiny yellow pencil tip icon */}
+      <text
+        x="55"
+        y="57"
+        fontSize="10.2"
+        fontWeight="700"
+        fontFamily="'Nunito', system-ui, sans-serif"
+        fill="#475569"
+      >
+        school
+      </text>
+      <g transform="translate(90, 50)">
+        <polygon points="0,3.5 5,0.5 5,6.5" fill="#334155" />
+        <rect x="5" y="0.5" width="7" height="6" rx="1.5" fill="#FACC15" stroke="#475569" strokeWidth="0.9" />
+      </g>
+
+      {/* Handwritten-style white caption with crisp teal logo outline */}
+      {lines.map((line, i) => (
+        <text
+          key={i}
+          x="64"
+          y={startY + i * lineHeight}
+          textAnchor="middle"
+          fontSize={fs}
+          fontWeight="900"
+          fontFamily="'Nunito', system-ui, sans-serif"
+          fill={def.textColor}
+          stroke={def.accent}
+          strokeWidth="3.4"
+          strokeLinejoin="round"
+          style={{ paintOrder: 'stroke' }}
+        >
+          {line}
+        </text>
+      ))}
+    </svg>
+  );
+};
+
+/**
+ * Authentic round "SCHOOL ATFAL" badge sticker matching the second screenshot.
+ */
+const SchoolAtfalCircleSticker: React.FC<{
+  def: SchoolStickerDef;
+  size: 'picker' | 'chat';
+}> = ({ def, size }) => {
+  const gradId = `atfal-circ-${def.id}-${size}`;
+  const ruLines = def.label.split('\n');
+  const arLines = def.arabic ? def.arabic.split('\n') : [];
+  const hasArabic = arLines.length > 0;
+  const fs = def.fontSize ?? 12;
+  const ruLineHeight = fs * 1.16;
+
+  // Vertical centering inside circle body (below crown at y ~ 29)
+  const ruStartY = hasArabic
+    ? arLines.length === 1
+      ? 78
+      : 77
+    : ruLines.length === 1
+      ? 69
+      : ruLines.length === 2
+        ? 61
+        : ruLines.length === 3
+          ? 54
+          : 49;
+
+  return (
+    <svg
+      viewBox="0 0 120 120"
+      className={
+        size === 'picker'
+          ? 'w-full h-full drop-shadow-xs select-none'
+          : 'w-32 h-32 sm:w-36 sm:h-36 drop-shadow-md select-none'
+      }
+      role="img"
+      aria-label={def.label.replace(/\n/g, ' ')}
+    >
+      <defs>
+        <radialGradient id={gradId} cx="50%" cy="38%" r="65%">
+          <stop offset="0%" stopColor="#FFFFFF" />
+          <stop offset="82%" stopColor="#F8FAFC" />
+          <stop offset="100%" stopColor="#E2E8F0" stopOpacity="0.45" />
+        </radialGradient>
+      </defs>
+
+      {/* Crisp white round sticker with thin colored accent border */}
+      <circle
+        cx="60"
+        cy="63"
+        r="50"
+        fill={`url(#${gradId})`}
+        stroke={def.accent}
+        strokeWidth="3.2"
+      />
+      <circle
+        cx="60"
+        cy="63"
+        r="46.5"
+        fill="none"
+        stroke="#FFFFFF"
+        strokeWidth="1.4"
+        opacity="0.9"
+      />
+
+      {/* Orange/green SCHOOL ATFAL crown perched on top */}
+      <SchoolAtfalCrown />
+
+      {/* Optional Arabic calligraphy centered prominently */}
+      {hasArabic && (
         <g>
-          <path
-            d="M66 28a18 18 0 1 0 14 28.5A14 14 0 1 1 66 28Z"
-            fill="#FEF08A"
-            stroke="#065F46"
-            strokeWidth="2.5"
-            strokeLinejoin="round"
-          />
-          <circle cx="80" cy="30" r="3.2" fill="#FEF08A" />
-          <circle cx="44" cy="35" r="2.2" fill="#A7F3D0" />
-          <circle cx="94" cy="48" r="2" fill="#FFFFFF" />
+          {arLines.map((line, i) => (
+            <text
+              key={`ar-${i}`}
+              x="60"
+              y={(arLines.length === 1 ? 61 : 49 + i * 13)}
+              textAnchor="middle"
+              fontSize={arLines.length === 1 ? (line.length > 10 ? 13 : 19) : 10.6}
+              fontWeight="700"
+              fill="#334155"
+              fontFamily="'Amiri', 'Noto Naskh Arabic', system-ui, serif"
+              direction="rtl"
+            >
+              {line}
+            </text>
+          ))}
         </g>
-      );
-    case 'mashaallah':
-      return (
-        <g>
-          <path
-            d="M60 16l6.2 13.4 14.8 1.9-10.9 10.2 2.8 14.6L60 49l-12.9 7.1 2.8-14.6L39 31.3l14.8-1.9L60 16Z"
-            fill="#FFFFFF"
-            stroke="#92400E"
-            strokeWidth="3"
-            strokeLinejoin="round"
-          />
-          <circle cx="34" cy="28" r="3" fill="#FFFBEB" />
-          <circle cx="88" cy="26" r="3.5" fill="#FFFBEB" />
-          <circle cx="84" cy="52" r="2.2" fill="#FEF08A" />
-        </g>
-      );
-    case 'jazakallah':
-      return (
-        <g>
-          <path
-            d="M60 56c-14-9-22-17.5-22-26a11.5 11.5 0 0 1 20.5-7.2L60 24.5l1.5-1.7A11.5 11.5 0 0 1 82 30c0 8.5-8 17-22 26Z"
-            fill="#FEF08A"
-            stroke="#0F766E"
-            strokeWidth="3"
-            strokeLinejoin="round"
-          />
-          <circle cx="32" cy="24" r="2.8" fill="#CCFBF1" />
-          <circle cx="90" cy="28" r="2.5" fill="#FFFFFF" />
-        </g>
-      );
-    case 'barakallah':
-      return (
-        <g>
-          <polygon
-            points="60,18 68,31 83,31 74,43 79,57 60,49 41,57 46,43 37,31 52,31"
-            fill="#FDE68A"
-            stroke="#4338CA"
-            strokeWidth="2.8"
-            strokeLinejoin="round"
-          />
-          <circle cx="33" cy="28" r="2.6" fill="#E0E7FF" />
-          <circle cx="88" cy="26" r="3" fill="#FDE68A" />
-        </g>
-      );
-    case 'five':
-      return (
-        <g>
-          <path
-            d="M40 30l6-12 14 9 14-9 6 12-4 10H44l-4-10Z"
-            fill="#FFFBEB"
-            stroke="#0E2954"
-            strokeWidth="2.5"
-            strokeLinejoin="round"
-          />
-          <circle
-            cx="60"
-            cy="47"
-            r="16"
-            fill="#FFFFFF"
-            stroke="#0E2954"
-            strokeWidth="3.2"
-          />
-          <text
-            x="60"
-            y="55"
-            textAnchor="middle"
-            fontSize="24"
-            fontWeight="900"
-            fill="#DC2626"
-            fontFamily="system-ui, sans-serif"
-          >
-            5
-          </text>
-        </g>
-      );
-    case 'well_done':
-      return (
-        <g>
-          <path
-            d="M44 22h32v14c0 9.5-7 16-16 16s-16-6.5-16-16V22Z"
-            fill="#FFE135"
-            stroke="#0E2954"
-            strokeWidth="3"
-            strokeLinejoin="round"
-          />
-          <path
-            d="M44 26h-7c0 9 3.5 13 8 13M76 26h7c0 9-3.5 13-8 13"
-            fill="none"
-            stroke="#FFE135"
-            strokeWidth="3.5"
-            strokeLinecap="round"
-          />
-          <rect x="55" y="51" width="10" height="7" rx="2" fill="#FFE135" stroke="#0E2954" strokeWidth="2.5" />
-          <rect x="46" y="57" width="28" height="6" rx="3" fill="#FFFDF5" stroke="#0E2954" strokeWidth="2.5" />
-        </g>
-      );
-    case 'hw_done':
-      return (
-        <g>
-          <rect
-            x="38"
-            y="18"
-            width="44"
-            height="42"
-            rx="8"
-            fill="#FFFFFF"
-            stroke="#14532D"
-            strokeWidth="3"
-          />
-          <path d="M46 28h28M46 36h18" stroke="#BBF7D0" strokeWidth="3.5" strokeLinecap="round" />
-          <circle cx="71" cy="48" r="13" fill="#FFE135" stroke="#14532D" strokeWidth="3" />
-          <path
-            d="M65 48l4.2 4.2 8-8.4"
-            fill="none"
-            stroke="#14532D"
-            strokeWidth="3.5"
-            strokeLinecap="round"
-            strokeLinejoin="round"
-          />
-        </g>
-      );
-    case 'study':
-      return (
-        <g>
-          <path
-            d="M28 28c11-6 23-4 32 4v26c-9-7-21-8-32-3V28Z"
-            fill="#FFFFFF"
-            stroke="#1E3A8A"
-            strokeWidth="3"
-            strokeLinejoin="round"
-          />
-          <path
-            d="M92 28c-11-6-23-4-32 4v26c9-7 21-8 32-3V28Z"
-            fill="#E0F2FE"
-            stroke="#1E3A8A"
-            strokeWidth="3"
-            strokeLinejoin="round"
-          />
-          <circle cx="60" cy="21" r="6" fill="#FFE135" stroke="#1E3A8A" strokeWidth="2.4" />
-        </g>
-      );
-    case 'got_it':
-      return (
-        <g>
-          <circle cx="60" cy="39" r="21" fill="#FFE135" stroke="#0C4A6E" strokeWidth="3" />
-          <path
-            d="M50 39.5l6.8 6.8L72 31.5"
-            fill="none"
-            stroke="#0C4A6E"
-            strokeWidth="5"
-            strokeLinecap="round"
-            strokeLinejoin="round"
-          />
-        </g>
-      );
-    case 'question':
-      return (
-        <g>
-          <path
-            d="M34 22h52a10 10 0 0 1 10 10v16a10 10 0 0 1-10 10H54l-14 9v-9h-6a10 10 0 0 1-10-10V32a10 10 0 0 1 10-10Z"
-            fill="#FFFFFF"
-            stroke="#881337"
-            strokeWidth="3"
-            strokeLinejoin="round"
-          />
-          <text
-            x="60"
-            y="49"
-            textAnchor="middle"
-            fontSize="28"
-            fontWeight="900"
-            fill="#E11D48"
-            fontFamily="system-ui, sans-serif"
-          >
-            ?
-          </text>
-        </g>
-      );
-    case 'lesson_soon':
-      return (
-        <g>
-          <path
-            d="M60 18a4 4 0 0 1 4 4v2c9 2 15 10 15 20v9l5 5H36l5-5v-9c0-10 6-18 15-20v-2a4 4 0 0 1 4-4Z"
-            fill="#FFFFFF"
-            stroke="#7C2D12"
-            strokeWidth="3"
-            strokeLinejoin="round"
-          />
-          <circle cx="60" cy="60" r="4.5" fill="#FEF08A" stroke="#7C2D12" strokeWidth="2.5" />
-          <path d="M29 29c2-4 5-7 9-9M91 29c-2-4-5-7-9-9" stroke="#FEF08A" strokeWidth="3.5" strokeLinecap="round" />
-        </g>
-      );
-    case 'break_time':
-      return (
-        <g>
-          <path
-            d="M40 31h32v14c0 9-7 15-16 15s-16-6-16-15V31Z"
-            fill="#FFFFFF"
-            stroke="#9D174D"
-            strokeWidth="3"
-            strokeLinejoin="round"
-          />
-          <path
-            d="M72 35h6a6 6 0 0 1 0 12h-6"
-            fill="none"
-            stroke="#FFFFFF"
-            strokeWidth="4"
-            strokeLinecap="round"
-          />
-          <path
-            d="M48 25c0-4 3-5 3-8M56 25c0-4 3-5 3-8M64 25c0-4 3-5 3-8"
-            fill="none"
-            stroke="#FEF08A"
-            strokeWidth="2.8"
-            strokeLinecap="round"
-          />
-        </g>
-      );
-    case 'thanks':
-      return (
-        <g>
-          <path
-            d="M60 58C42 46 34 36.5 34 28a13 13 0 0 1 24-7l2 3 2-3a13 13 0 0 1 24 7c0 8.5-8 18-26 30Z"
-            fill="#FFFFFF"
-            stroke="#9F1239"
-            strokeWidth="3"
-            strokeLinejoin="round"
-          />
-          <circle cx="48" cy="27" r="3.5" fill="#FFE4E6" />
-          <circle cx="88" cy="22" r="3" fill="#FEF08A" />
-        </g>
-      );
-    default:
-      return (
-        <g>
-          <path
-            d="M60 17c10 9 14 21 14 31H46c0-10 4-22 14-31Z"
-            fill="#FFFFFF"
-            stroke="#312E81"
-            strokeWidth="3"
-            strokeLinejoin="round"
-          />
-          <circle cx="60" cy="34" r="5" fill="#38BDF8" stroke="#312E81" strokeWidth="2.2" />
-          <path d="M46 41l-8 11 8-2M74 41l8 11-8-2" fill="#FFE135" stroke="#312E81" strokeWidth="2.5" strokeLinejoin="round" />
-          <path d="M54 48l6 13 6-13" fill="#FB923C" />
-        </g>
-      );
-  }
-}
+      )}
+
+      {/* Main Russian text */}
+      {ruLines.map((line, i) => (
+        <text
+          key={`ru-${i}`}
+          x="60"
+          y={ruStartY + i * ruLineHeight}
+          textAnchor="middle"
+          fontSize={fs}
+          fontWeight="800"
+          fontFamily="'Nunito', system-ui, sans-serif"
+          fill={def.textColor}
+        >
+          {line}
+        </text>
+      ))}
+    </svg>
+  );
+};
 
 interface SchoolStickerSvgProps {
   stickerId: string;
@@ -431,109 +868,8 @@ export const SchoolStickerSvg: React.FC<SchoolStickerSvgProps> = ({
 }) => {
   const def = SCHOOL_STICKER_MAP.get(stickerId);
   if (!def) return null;
-  const gradId = `stk-grad-${def.id}-${size}`;
-  const lines = def.label.split('\n');
-  const isTwoLines = lines.length > 1;
-
-  return (
-    <svg
-      viewBox="0 0 120 120"
-      className={
-        size === 'picker'
-          ? 'w-full h-full drop-shadow-xs select-none'
-          : 'w-32 h-32 sm:w-36 sm:h-36 drop-shadow-md select-none'
-      }
-      role="img"
-      aria-label={def.label.replace('\n', ' ')}
-    >
-      <defs>
-        <linearGradient id={gradId} x1="0%" y1="0%" x2="100%" y2="100%">
-          <stop offset="0%" stopColor={def.bgGrad[0]} />
-          <stop offset="100%" stopColor={def.bgGrad[1]} />
-        </linearGradient>
-      </defs>
-      {/* Sticker outer white die-cut edge */}
-      <rect
-        x="6"
-        y="6"
-        width="108"
-        height="108"
-        rx="28"
-        fill="#FFFFFF"
-        stroke="rgba(14,41,84,0.14)"
-        strokeWidth="2"
-      />
-      {/* Main glossy badge */}
-      <rect
-        x="11"
-        y="11"
-        width="98"
-        height="98"
-        rx="23"
-        fill={`url(#${gradId})`}
-        stroke={def.border}
-        strokeWidth="3.2"
-      />
-      {/* Subtle top sheen */}
-      <path
-        d="M20 34c0-10 8-17 18-17h44c10 0 18 7 18 17v4C82 47 38 47 20 38v-4Z"
-        fill="#FFFFFF"
-        opacity="0.18"
-      />
-      {/* Corner school sparkles */}
-      <circle cx="24" cy="24" r="2.4" fill="#FFFFFF" opacity="0.7" />
-      <circle cx="96" cy="23" r="2" fill="#FFFFFF" opacity="0.6" />
-
-      {/* Emblem */}
-      {renderStickerEmblem(def.id)}
-
-      {/* Label pill at bottom */}
-      <rect
-        x="16"
-        y={isTwoLines ? '67' : '73'}
-        width="88"
-        height={isTwoLines ? '34' : '27'}
-        rx="11"
-        fill="rgba(255,255,255,0.22)"
-      />
-      {isTwoLines ? (
-        <>
-          <text
-            x="60"
-            y="81"
-            textAnchor="middle"
-            fontSize="11.2"
-            fontWeight="900"
-            fill={def.textColor}
-            fontFamily="system-ui, -apple-system, sans-serif"
-          >
-            {lines[0]}
-          </text>
-          <text
-            x="60"
-            y="95"
-            textAnchor="middle"
-            fontSize="11.6"
-            fontWeight="900"
-            fill={def.textColor}
-            fontFamily="system-ui, -apple-system, sans-serif"
-          >
-            {lines[1]}
-          </text>
-        </>
-      ) : (
-        <text
-          x="60"
-          y="91"
-          textAnchor="middle"
-          fontSize="13.5"
-          fontWeight="900"
-          fill={def.textColor}
-          fontFamily="system-ui, -apple-system, sans-serif"
-        >
-          {lines[0]}
-        </text>
-      )}
-    </svg>
-  );
+  if (def.style === 'bubble') {
+    return <AtfalSpeechBubbleSticker def={def} size={size} />;
+  }
+  return <SchoolAtfalCircleSticker def={def} size={size} />;
 };

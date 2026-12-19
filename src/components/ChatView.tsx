@@ -13,6 +13,7 @@ import {
   Camera,
   Check,
   CheckCheck,
+  CheckSquare,
   ChevronDown,
   ChevronUp,
   Clock,
@@ -22,6 +23,7 @@ import {
   Eye,
   EyeOff,
   FileText,
+  Forward,
   Globe,
   HelpCircle,
   ImagePlus,
@@ -135,11 +137,19 @@ import {
   MessageEvaporationOverlay,
 } from './MessageEvaporationOverlay';
 import {
+  ForwardMessageModal,
+  ForwardTarget,
+  TelegramActionPayload,
+  TelegramContextMenu,
+  TelegramSwipeMessageRow,
+} from './TelegramContextMenu';
+import {
   encodeStickerMessage,
   parseStickerIdFromText,
   SCHOOL_STICKER_MAP,
   SCHOOL_STICKERS,
   SchoolStickerSvg,
+  StickerCategory,
 } from './SchoolStickers';
 import {
   ProfileCardData,
@@ -1427,6 +1437,9 @@ const ChatViewInner: React.FC<ChatViewProps> = ({
   const [emojiPickerTab, setEmojiPickerTab] = useState<
     'emoji' | 'stickers' | 'phrases'
   >('emoji');
+  const [stickerCategoryFilter, setStickerCategoryFilter] = useState<
+    'all' | StickerCategory
+  >('all');
   const [showAttachMenu, setShowAttachMenu] = useState(false);
   const [activeProfileCard, setActiveProfileCard] =
     useState<ProfileCardData | null>(null);
@@ -1436,6 +1449,24 @@ const ChatViewInner: React.FC<ChatViewProps> = ({
   const [evaporatingMsgIds, setEvaporatingMsgIds] = useState<Set<string>>(
     () => new Set()
   );
+  const [ctxMenuMsg, setCtxMenuMsg] = useState<TelegramActionPayload | null>(
+    null
+  );
+  const [selectionMode, setSelectionMode] = useState(false);
+  const [selectedMsgIds, setSelectedMsgIds] = useState<Set<string>>(
+    () => new Set()
+  );
+  const [forwardQueue, setForwardQueue] = useState<TelegramActionPayload[]>([]);
+  const [isForwarding, setIsForwarding] = useState(false);
+  const [floatingDateLabel, setFloatingDateLabel] = useState<string>('');
+  const [floatingDateVisible, setFloatingDateVisible] = useState<boolean>(false);
+  const floatingDateTimerRef = useRef<number | null>(null);
+  const lastScrollTopRef = useRef<number>(0);
+  const backSwipeRef = useRef<{
+    startX: number;
+    startY: number;
+    active: boolean;
+  } | null>(null);
   const [attachPanelView, setAttachPanelView] = useState<
     | 'grid'
     | 'poll'
@@ -1540,6 +1571,7 @@ const ChatViewInner: React.FC<ChatViewProps> = ({
   const [unseenScrolledCount, setUnseenScrolledCount] = useState(0);
   const prevCountRef = useRef(0);
   const forceScrollBottomRef = useRef<boolean>(true);
+  const pendingInitialScrollChannelRef = useRef<string | null>(null);
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
   const consoleLinks = useMemo(() => getFirebaseConsoleLinks(), []);
 
@@ -2096,6 +2128,7 @@ const ChatViewInner: React.FC<ChatViewProps> = ({
 
   useEffect(() => {
     forceScrollBottomRef.current = true;
+    pendingInitialScrollChannelRef.current = channelStorageKey;
     prevCountRef.current = currentTabMessageCount;
     setUnseenScrolledCount(0);
     setReplyTarget(null);
@@ -2103,40 +2136,45 @@ const ChatViewInner: React.FC<ChatViewProps> = ({
     setPendingImage(null);
     setActiveTouchMsgId(null);
     setShowEmojiPicker(false);
-  }, [activeChannelTab, selectedThreadAccountId, hasSelectedChat]);
-
-  useEffect(() => {
-    const el = feedScrollRef.current;
-    if (!el) return;
-    const distanceFromBottom = el.scrollHeight - el.scrollTop - el.clientHeight;
-    const diff = currentTabMessageCount - prevCountRef.current;
-    prevCountRef.current = currentTabMessageCount;
-
-    if (forceScrollBottomRef.current || distanceFromBottom < 140) {
-      forceScrollBottomRef.current = false;
-      window.requestAnimationFrame(() => scrollFeedToBottom(false));
-    } else if (diff > 0) {
-      setUnseenScrolledCount((prev) => prev + diff);
-      if (enableSound) {
-        playSoftChatTone('receive');
-      }
-    }
-  }, [
-    currentTabMessageCount,
-    scrollFeedToBottom,
-    enableSound,
-    hasSelectedChat,
-    mobileShowFeed,
-  ]);
+  }, [activeChannelTab, selectedThreadAccountId, hasSelectedChat, channelStorageKey]);
 
   const handleFeedScroll = () => {
     const el = feedScrollRef.current;
     if (!el) return;
-    const distanceFromBottom = el.scrollHeight - el.scrollTop - el.clientHeight;
+    const currentTop = el.scrollTop;
+    const delta = Math.abs(currentTop - lastScrollTopRef.current);
+    lastScrollTopRef.current = currentTop;
+
+    const distanceFromBottom = el.scrollHeight - currentTop - el.clientHeight;
     const isFar = distanceFromBottom > 150;
     setShowScrollBottomBtn(isFar);
     if (!isFar) {
       setUnseenScrolledCount(0);
+    }
+
+    // Telegram-style floating date pill showing top visible message day while actively scrolling
+    if (delta > 3 && el.scrollHeight > el.clientHeight + 40 && currentTop > 12) {
+      const containerTop = el.getBoundingClientRect().top + 28;
+      const rows = el.querySelectorAll<HTMLElement>('[data-day-label]');
+      let foundLabel: string | null = null;
+      for (const row of rows) {
+        const rect = row.getBoundingClientRect();
+        if (rect.bottom >= containerTop) {
+          foundLabel = row.getAttribute('data-day-label');
+          break;
+        }
+      }
+      if (foundLabel) {
+        setFloatingDateLabel((prev) => (prev === foundLabel ? prev : foundLabel!));
+        setFloatingDateVisible(true);
+        if (floatingDateTimerRef.current !== null) {
+          window.clearTimeout(floatingDateTimerRef.current);
+        }
+        floatingDateTimerRef.current = window.setTimeout(() => {
+          setFloatingDateVisible(false);
+          floatingDateTimerRef.current = null;
+        }, 1050);
+      }
     }
   };
 
@@ -3282,14 +3320,38 @@ const ChatViewInner: React.FC<ChatViewProps> = ({
     setEvaporationBursts((prev) => prev.filter((b) => b.id !== id));
   }, []);
 
-  const handleDeleteMessage = async (msgId: string, threadId?: string) => {
+  const handleDeleteMessage = async (
+    msgId: string,
+    threadId?: string,
+    sweepFromRight = true
+  ) => {
     if (shouldAnimate && typeof document !== 'undefined') {
       const el = document.querySelector(`[data-msg-id="${msgId}"]`);
       if (el) {
-        const bubbleEl = el.querySelector('[data-msg-bubble="true"]') || el;
+        const bubbleEl =
+          (el.querySelector('[data-msg-bubble="true"]') as HTMLElement | null) ||
+          (el as HTMLElement);
         const rect = bubbleEl.getBoundingClientRect();
         if (rect.width > 0 && rect.height > 0) {
           const isDark = document.documentElement.classList.contains('dark');
+          const computed = window.getComputedStyle(bubbleEl);
+          const bgRaw = computed.backgroundColor;
+          const surfaceColor =
+            bgRaw && bgRaw !== 'rgba(0, 0, 0, 0)' && bgRaw !== 'transparent'
+              ? bgRaw
+              : isDark
+                ? sweepFromRight
+                  ? '#173663'
+                  : '#162238'
+                : sweepFromRight
+                  ? '#DCF3FE'
+                  : '#FFFDF5';
+          const inkColor =
+            computed.color || (isDark ? '#E2E8F0' : '#0E2954');
+          const parsedRadius = parseFloat(computed.borderTopLeftRadius || '20');
+          const borderRadius = Number.isFinite(parsedRadius)
+            ? parsedRadius
+            : 20;
           const colors = isDark
             ? ['#38BDF8', '#93C5FD', '#FFE135', '#E2E8F0', '#1E3A8A']
             : ['#1D4ED8', '#60A5FA', '#FFE135', '#0E2954', '#E0F2FE'];
@@ -3310,9 +3372,13 @@ const ChatViewInner: React.FC<ChatViewProps> = ({
                 height: rect.height,
               },
               colors,
+              surfaceColor,
+              inkColor,
+              borderRadius,
+              sweepFromRight,
             },
           ]);
-          await new Promise((r) => window.setTimeout(r, 270));
+          await new Promise((r) => window.setTimeout(r, 290));
         }
       }
     }
@@ -3334,6 +3400,295 @@ const ChatViewInner: React.FC<ChatViewProps> = ({
       });
     }
   };
+
+  useEffect(() => {
+    setSelectionMode(false);
+    setSelectedMsgIds(new Set());
+    setCtxMenuMsg(null);
+    setFloatingDateLabel('');
+    setFloatingDateVisible(false);
+    lastScrollTopRef.current = 0;
+  }, [channelStorageKey]);
+
+  useEffect(() => {
+    return () => {
+      if (floatingDateTimerRef.current !== null) {
+        window.clearTimeout(floatingDateTimerRef.current);
+      }
+      if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
+        window.speechSynthesis.cancel();
+      }
+    };
+  }, []);
+
+  const getReadablePreview = useCallback(
+    (rawText: string, hasAudio?: boolean, hasImage?: boolean): string => {
+      const parsed = parseReplyQuotedText(rawText || '');
+      const body = (parsed.body || '').trim();
+      const stickerId = parseStickerIdFromText(body);
+      if (stickerId) {
+        const st = SCHOOL_STICKER_MAP.get(stickerId);
+        return `🎨 ${st?.label || 'Стикер'}`;
+      }
+      if (body) return body.replace(/\n+/g, ' ').slice(0, 140);
+      if (hasAudio && hasImage) return '🎤 Голосовое и фото';
+      if (hasAudio) return '🎤 Голосовое сообщение';
+      if (hasImage) return '📷 Фотография';
+      return 'Сообщение';
+    },
+    []
+  );
+
+  const speakMessageText = useCallback((rawText: string) => {
+    if (typeof window === 'undefined' || !('speechSynthesis' in window)) return;
+    const parsed = parseReplyQuotedText(rawText || '');
+    const clean = (parsed.body || '')
+      .replace(/\[\[STICKER:[^\]]+\]\]/g, '')
+      .replace(/\[[^\]]+\]/g, ' ')
+      .trim();
+    if (!clean) return;
+    try {
+      window.speechSynthesis.cancel();
+      const utter = new SpeechSynthesisUtterance(clean);
+      utter.lang = 'ru-RU';
+      utter.rate = 0.98;
+      window.speechSynthesis.speak(utter);
+    } catch {
+      // Ignore unavailable TTS engines
+    }
+  }, []);
+
+  const markUnreadFromMsg = useCallback(
+    (msg: { id: string; createdAtMs: number; isMine: boolean }) => {
+      const cutoff = Math.max(0, msg.createdAtMs - 1);
+      const includeMine = Boolean(msg.isMine);
+      const count = activeFeedMessages.filter(
+        (item) => item.createdAtMs > cutoff && (includeMine || !item.isMine)
+      ).length;
+      suppressAutoSeenChannelRef.current = channelStorageKey;
+      updateChannelLastSeen(channelStorageKey, cutoff);
+      if (ustazProfile && activeChannelTab === 'direct' && activeDmAccountId) {
+        setManualUnreadDm((prev) => ({
+          ...prev,
+          [activeDmAccountId]: true,
+        }));
+      }
+      setFeedUnreadDivider({
+        cutoffMs: cutoff,
+        count: Math.max(1, count),
+        includeMine,
+      });
+    },
+    [
+      activeFeedMessages,
+      channelStorageKey,
+      ustazProfile,
+      activeChannelTab,
+      activeDmAccountId,
+    ]
+  );
+
+  const toggleSelectMsg = useCallback((id: string) => {
+    setSelectedMsgIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) {
+        next.delete(id);
+      } else {
+        next.add(id);
+      }
+      if (next.size === 0) {
+        setSelectionMode(false);
+      }
+      return next;
+    });
+  }, []);
+
+  const exitSelectionMode = useCallback(() => {
+    setSelectionMode(false);
+    setSelectedMsgIds(new Set());
+  }, []);
+
+  const buildPayloadFromFeedMsg = useCallback(
+    (msg: (typeof activeFeedMessages)[number]): TelegramActionPayload => {
+      const threadId = 'threadId' in msg ? msg.threadId : undefined;
+      return {
+        id: msg.id,
+        senderName: msg.senderName,
+        senderRole: msg.senderRole,
+        senderAccountId: msg.senderAccountId,
+        senderUid: msg.senderUid,
+        createdAtMs: msg.createdAtMs,
+        text: msg.text,
+        previewText: getReadablePreview(
+          msg.text,
+          Boolean(msg.audioDataUrl),
+          Boolean(msg.imageDataUrl)
+        ),
+        audioDataUrl: msg.audioDataUrl,
+        imageDataUrl: msg.imageDataUrl,
+        canEdit: msg.canEdit,
+        canDelete: msg.canDelete,
+        isMine: msg.isMine,
+        threadId,
+      };
+    },
+    [getReadablePreview]
+  );
+
+  const selectedPayloads = useMemo(() => {
+    if (selectedMsgIds.size === 0) return [] as TelegramActionPayload[];
+    return activeFeedMessages
+      .filter((m) => selectedMsgIds.has(m.id))
+      .map(buildPayloadFromFeedMsg);
+  }, [activeFeedMessages, selectedMsgIds, buildPayloadFromFeedMsg]);
+
+  const handleBulkCopy = useCallback(() => {
+    if (selectedPayloads.length === 0) return;
+    const joined = selectedPayloads
+      .map((m) => `${m.senderName}: ${m.previewText}`)
+      .join('\n');
+    try {
+      navigator.clipboard?.writeText(joined);
+    } catch {
+      // Ignore clipboard failures
+    }
+    exitSelectionMode();
+  }, [selectedPayloads, exitSelectionMode]);
+
+  const handleBulkBookmark = useCallback(() => {
+    for (const m of selectedPayloads) {
+      if (!bookmarksMap[m.id]) toggleBookmark(m.id);
+    }
+    exitSelectionMode();
+  }, [selectedPayloads, bookmarksMap, exitSelectionMode]);
+
+  const handleBulkDelete = useCallback(async () => {
+    const deletable = selectedPayloads.filter((m) => m.canDelete);
+    exitSelectionMode();
+    for (const m of deletable) {
+      void handleDeleteMessage(m.id, m.threadId, m.isMine);
+      await new Promise((r) => window.setTimeout(r, 90));
+    }
+  }, [selectedPayloads, exitSelectionMode]);
+
+  const forwardTargets = useMemo<ForwardTarget[]>(() => {
+    if (!isLoggedIn) return [];
+    const list: ForwardTarget[] = [
+      {
+        key: 'general',
+        label: 'Общий чат',
+        subtitle: `Весь класс ${className}`,
+        channel: 'general',
+      },
+    ];
+    if (ustazProfile) {
+      list.push({
+        key: 'broadcast',
+        label: 'Объявления',
+        subtitle: 'Официальный канал класса',
+        channel: 'broadcast',
+      });
+      for (const th of studentThreads) {
+        list.push({
+          key: `dm_stu_${th.studentUid}`,
+          label: th.studentName,
+          subtitle: 'Личный чат с учеником',
+          channel: 'direct',
+          studentUid: th.studentUid,
+        });
+      }
+    } else if (studentSession) {
+      for (const uName of mergedUstazList) {
+        const meta = getStaffProfileMeta(uName);
+        list.push({
+          key: `dm_staff_${uName}`,
+          label: meta.shortDisplayName,
+          subtitle: meta.roleLabel || 'Наставник',
+          channel: 'direct',
+          staffName: uName,
+        });
+      }
+    }
+    return list;
+  }, [
+    isLoggedIn,
+    className,
+    ustazProfile,
+    studentSession,
+    studentThreads,
+    mergedUstazList,
+  ]);
+
+  const handleForwardToTarget = useCallback(
+    async (target: ForwardTarget) => {
+      if (forwardQueue.length === 0 || isForwarding) return;
+      setIsForwarding(true);
+      try {
+        for (const msg of forwardQueue) {
+          const parsed = parseReplyQuotedText(msg.text || '');
+          const cleanBody = (parsed.body || '').trim() || msg.previewText;
+          const forwardText = `↪ Переслано от ${msg.senderName}\n${cleanBody}`.slice(
+            0,
+            MAX_CHAT_TEXT_LENGTH
+          );
+          if (target.channel === 'general') {
+            if (ustazProfile) {
+              await sendGeneralMessage({
+                senderRole: 'ustaz',
+                senderAccountId: 'ustaz',
+                senderName: ustazProfile.displayName,
+                text: forwardText,
+              });
+            } else if (studentSession) {
+              await sendGeneralMessage({
+                senderRole: 'student',
+                senderAccountId: studentSession.accountId,
+                senderName: studentSession.studentName,
+                text: forwardText,
+              });
+            }
+          } else if (target.channel === 'broadcast' && ustazProfile) {
+            await sendBroadcastMessage(ustazProfile.displayName, forwardText);
+          } else if (target.channel === 'direct') {
+            if (ustazProfile && target.studentUid) {
+              await sendDirectMessage({
+                targetStudentUid: target.studentUid,
+                targetStudentName: target.label,
+                ustazName: ustazProfile.displayName,
+                senderRole: 'ustaz',
+                senderName: ustazProfile.displayName,
+                text: forwardText,
+              });
+            } else if (studentSession && target.staffName) {
+              await sendDirectMessage({
+                targetStudentUid: studentSession.accountId,
+                targetStudentName: studentSession.studentName,
+                ustazName: target.staffName,
+                senderRole: 'student',
+                senderName: studentSession.studentName,
+                text: forwardText,
+              });
+            }
+          }
+        }
+        if (enableSound) playSoftChatTone('send');
+        setForwardQueue([]);
+        exitSelectionMode();
+      } catch {
+        setActionError('Не удалось переслать сообщение.');
+      } finally {
+        setIsForwarding(false);
+      }
+    },
+    [
+      forwardQueue,
+      isForwarding,
+      ustazProfile,
+      studentSession,
+      enableSound,
+      exitSelectionMode,
+    ]
+  );
 
   const canComposeInCurrentTab =
     activeChannelTab === 'general'
@@ -4022,21 +4377,11 @@ const ChatViewInner: React.FC<ChatViewProps> = ({
                 e.stopPropagation();
                 if (msgId) toggleReaction(msgId, reactionEmoji);
               }}
-              initial={
-                shouldAnimate
-                  ? { scale: 0, rotate: -25, opacity: 0, y: 6 }
-                  : false
-              }
-              animate={{ scale: 1, rotate: 0, opacity: 1, y: 0 }}
-              exit={
-                shouldAnimate
-                  ? { scale: 0.3, opacity: 0, y: -4 }
-                  : undefined
-              }
-              whileHover={shouldAnimate ? { scale: 1.18, rotate: 6 } : undefined}
-              whileTap={shouldAnimate ? { scale: 0.84 } : undefined}
-              transition={SPRING_UI}
-              className="mt-1 inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-[#FFE135]/75 dark:bg-slate-700 border border-[#0E2954]/25 text-xs leading-none cursor-pointer shadow-2xs"
+              initial={shouldAnimate ? { scale: 0.85, opacity: 0 } : false}
+              animate={{ scale: 1, opacity: 1 }}
+              exit={shouldAnimate ? { scale: 0.8, opacity: 0 } : undefined}
+              transition={{ duration: 0.14 }}
+              className="mt-1 inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-[#FFE135]/75 dark:bg-slate-700 border border-[#0E2954]/25 text-xs leading-none cursor-pointer shadow-2xs transition-transform active:scale-90"
             >
               <span>{reactionEmoji}</span>
             </motion.button>
@@ -4080,30 +4425,25 @@ const ChatViewInner: React.FC<ChatViewProps> = ({
         }
         transition={{ duration: 0.14 }}
         onClick={(e) => e.stopPropagation()}
-        className={`absolute z-50 w-56 rounded-2xl border-[2.5px] border-[#0E2954] dark:border-slate-500 bg-[#FFFDF5] dark:bg-slate-900 shadow-2xl p-1.5 space-y-1 ${
+        className={`absolute z-50 w-56 max-w-[calc(100vw-2rem)] rounded-2xl border-[2.5px] border-[#0E2954] dark:border-slate-500 bg-[#FFFDF5] dark:bg-slate-900 shadow-2xl p-1.5 space-y-1 ${
           openUpward ? 'bottom-full mb-1.5' : 'top-full mt-1.5'
         } ${msg.isMine ? 'right-0' : 'left-0'}`}
       >
         {/* Quick Emoji Reactions */}
-        <div className="flex items-center justify-between gap-1 px-1.5 py-1 rounded-xl bg-[#E5F6FE]/70 dark:bg-slate-800/80">
-          {REACTION_OPTIONS.map((em, emIdx) => (
-            <motion.button
+        <div className="grid grid-cols-4 gap-1 p-1 rounded-xl bg-[#E5F6FE]/70 dark:bg-slate-800/80">
+          {REACTION_OPTIONS.map((em) => (
+            <button
               key={em}
               type="button"
-              initial={shouldAnimate ? { scale: 0, y: 8 } : false}
-              animate={{ scale: 1, y: 0 }}
-              transition={{ ...SPRING_UI, delay: emIdx * 0.03 }}
-              whileHover={shouldAnimate ? { scale: 1.32, y: -3, rotate: emIdx % 2 === 0 ? -8 : 8 } : undefined}
-              whileTap={shouldAnimate ? { scale: 0.78 } : undefined}
               onClick={() => toggleReaction(msg.id, em)}
-              className={`w-9 h-8 rounded-lg text-base flex items-center justify-center cursor-pointer ${
+              className={`h-9 rounded-lg text-lg leading-none flex items-center justify-center cursor-pointer transition-transform active:scale-90 sm:hover:scale-110 ${
                 reactionEmoji === em
                   ? 'bg-[#FFE135] border border-[#0E2954]/50 shadow-2xs'
                   : 'hover:bg-white dark:hover:bg-slate-700'
               }`}
             >
               {em}
-            </motion.button>
+            </button>
           ))}
         </div>
 
@@ -4144,6 +4484,59 @@ const ChatViewInner: React.FC<ChatViewProps> = ({
           >
             <Pencil className="w-3.5 h-3.5 text-[#1D4ED8] dark:text-sky-400 shrink-0" />
             <span>Изменить</span>
+          </button>
+        )}
+
+        {/* Forward */}
+        {isLoggedIn && (
+          <button
+            type="button"
+            onClick={() => {
+              setActiveTouchMsgId(null);
+              setForwardQueue([
+                {
+                  ...msg,
+                  previewText: getReadablePreview(
+                    msg.text,
+                    Boolean(msg.audioDataUrl),
+                    Boolean(msg.imageDataUrl)
+                  ),
+                },
+              ]);
+            }}
+            className="w-full px-2.5 py-1.5 rounded-xl text-left text-xs font-bold text-[#0E2954] dark:text-slate-100 hover:bg-[#E5F6FE] dark:hover:bg-slate-800 flex items-center gap-2 cursor-pointer transition-colors"
+          >
+            <Forward className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400 shrink-0" />
+            <span>Переслать</span>
+          </button>
+        )}
+
+        {/* Select Multiple */}
+        <button
+          type="button"
+          onClick={() => {
+            setActiveTouchMsgId(null);
+            setSelectionMode(true);
+            setSelectedMsgIds(new Set([msg.id]));
+          }}
+          className="w-full px-2.5 py-1.5 rounded-xl text-left text-xs font-bold text-[#0E2954] dark:text-slate-100 hover:bg-[#E5F6FE] dark:hover:bg-slate-800 flex items-center gap-2 cursor-pointer transition-colors"
+        >
+          <CheckSquare className="w-3.5 h-3.5 text-[#1D4ED8] dark:text-sky-400 shrink-0" />
+          <span>Выбрать</span>
+        </button>
+
+        {/* Speak (TTS) */}
+        {msg.text && (
+          <button
+            type="button"
+            onClick={() => {
+              setActiveTouchMsgId(null);
+              speakMessageText(msg.text);
+            }}
+            className="w-full px-2.5 py-1.5 rounded-xl text-left text-xs font-bold text-[#0E2954] dark:text-slate-100 hover:bg-[#E5F6FE] dark:hover:bg-slate-800 flex items-center gap-2 cursor-pointer transition-colors"
+          >
+            <Volume2 className="w-3.5 h-3.5 text-violet-600 dark:text-violet-400 shrink-0" />
+            <span>Озвучить</span>
           </button>
         )}
 
@@ -4208,24 +4601,7 @@ const ChatViewInner: React.FC<ChatViewProps> = ({
         <button
           type="button"
           onClick={() => {
-            const cutoff = Math.max(0, msg.createdAtMs - 1);
-            const includeMine = Boolean(msg.isMine);
-            const count = activeFeedMessages.filter(
-              (item) => item.createdAtMs > cutoff && (includeMine || !item.isMine)
-            ).length;
-            suppressAutoSeenChannelRef.current = channelStorageKey;
-            updateChannelLastSeen(channelStorageKey, cutoff);
-            if (ustazProfile && activeChannelTab === 'direct' && activeDmAccountId) {
-              setManualUnreadDm((prev) => ({
-                ...prev,
-                [activeDmAccountId]: true,
-              }));
-            }
-            setFeedUnreadDivider({
-              cutoffMs: cutoff,
-              count: Math.max(1, count),
-              includeMine,
-            });
+            markUnreadFromMsg(msg);
             setActiveTouchMsgId(null);
           }}
           className="w-full px-2.5 py-1.5 rounded-xl text-left text-xs font-bold text-[#0E2954] dark:text-slate-100 hover:bg-[#E5F6FE] dark:hover:bg-slate-800 flex items-center gap-2 cursor-pointer transition-colors"
@@ -4241,7 +4617,7 @@ const ChatViewInner: React.FC<ChatViewProps> = ({
               type="button"
               onClick={() => {
                 setActiveTouchMsgId(null);
-                handleDeleteMessage(msg.id, msg.threadId);
+                handleDeleteMessage(msg.id, msg.threadId, msg.isMine);
               }}
               className="w-full px-2.5 py-1.5 rounded-xl text-left text-xs font-extrabold text-rose-600 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/40 flex items-center gap-2 cursor-pointer transition-colors"
             >
@@ -4419,27 +4795,15 @@ const ChatViewInner: React.FC<ChatViewProps> = ({
                     transition={{ duration: 0.16 }}
                     className="p-3 grid grid-cols-8 gap-1.5 overflow-y-auto"
                   >
-                    {QUICK_EMOJIS.map((em, emIdx) => (
-                      <motion.button
+                    {QUICK_EMOJIS.map((em) => (
+                      <button
                         key={em}
                         type="button"
-                        initial={shouldAnimate ? { scale: 0.5, opacity: 0 } : false}
-                        animate={{ scale: 1, opacity: 1 }}
-                        transition={{
-                          ...SPRING_UI,
-                          delay: Math.min(0.24, emIdx * 0.015),
-                        }}
-                        whileHover={
-                          shouldAnimate
-                            ? { scale: 1.32, y: -3, rotate: emIdx % 2 === 0 ? -10 : 10 }
-                            : undefined
-                        }
-                        whileTap={shouldAnimate ? { scale: 0.78 } : undefined}
                         onClick={() => insertIntoDraft(em)}
-                        className="h-9 rounded-xl hover:bg-[#E5F6FE] dark:hover:bg-slate-800 text-lg flex items-center justify-center cursor-pointer"
+                        className="h-9 rounded-xl hover:bg-[#E5F6FE] dark:hover:bg-slate-800 text-lg leading-none flex items-center justify-center cursor-pointer transition-transform active:scale-90 sm:hover:scale-110"
                       >
                         {em}
-                      </motion.button>
+                      </button>
                     ))}
                   </motion.div>
                 ) : emojiPickerTab === 'stickers' ? (
@@ -4449,35 +4813,54 @@ const ChatViewInner: React.FC<ChatViewProps> = ({
                     animate={{ opacity: 1, scale: 1 }}
                     exit={shouldAnimate ? { opacity: 0, scale: 0.94 } : undefined}
                     transition={{ duration: 0.16 }}
-                    className="p-2.5 grid grid-cols-3 gap-2 overflow-y-auto"
+                    className="flex flex-col min-h-0 flex-1 overflow-hidden"
                   >
-                    {SCHOOL_STICKERS.map((stk, sIdx) => (
-                      <motion.button
-                        key={stk.id}
-                        type="button"
-                        initial={shouldAnimate ? { scale: 0.72, opacity: 0 } : false}
-                        animate={{ scale: 1, opacity: 1 }}
-                        transition={{
-                          ...SPRING_UI,
-                          delay: Math.min(0.22, sIdx * 0.02),
-                        }}
-                        whileHover={
-                          shouldAnimate
-                            ? { scale: 1.09, rotate: sIdx % 2 === 0 ? -3 : 3 }
-                            : undefined
-                        }
-                        whileTap={shouldAnimate ? { scale: 0.9 } : undefined}
-                        onClick={() => {
-                          setShowEmojiPicker(false);
-                          void sendPayload(encodeStickerMessage(stk.id));
-                        }}
-                        title={stk.label.replace('\n', ' ')}
-                        aria-label={`Отправить стикер: ${stk.label.replace('\n', ' ')}`}
-                        className="aspect-square p-1 rounded-2xl hover:bg-[#E5F6FE]/80 dark:hover:bg-slate-800 transition-colors cursor-pointer flex items-center justify-center"
-                      >
-                        <SchoolStickerSvg stickerId={stk.id} size="picker" />
-                      </motion.button>
-                    ))}
+                    <div className="px-2 pt-2 pb-1.5 flex items-center gap-1 overflow-x-auto border-b border-[#DCE8F5] dark:border-slate-800 shrink-0">
+                      {(
+                        [
+                          { id: 'all', label: 'Все' },
+                          { id: 'bubble', label: 'ATFAL' },
+                          { id: 'greeting', label: 'Салям' },
+                          { id: 'study', label: 'Уроки' },
+                          { id: 'praise', label: 'Похвала' },
+                          { id: 'subject', label: 'Предметы' },
+                        ] as const
+                      ).map((cat) => (
+                        <button
+                          key={cat.id}
+                          type="button"
+                          onClick={() => setStickerCategoryFilter(cat.id)}
+                          className={`px-2.5 py-1 rounded-full text-[10.5px] font-extrabold whitespace-nowrap cursor-pointer transition-colors shrink-0 ${
+                            stickerCategoryFilter === cat.id
+                              ? 'bg-[#1D4ED8] text-white shadow-2xs'
+                              : 'bg-[#E5F6FE]/70 dark:bg-slate-800 text-[#0E2954] dark:text-slate-300 hover:bg-[#D0ECFC] dark:hover:bg-slate-700'
+                          }`}
+                        >
+                          {cat.label}
+                        </button>
+                      ))}
+                    </div>
+                    <div className="p-2 grid grid-cols-3 gap-1.5 overflow-y-auto overscroll-y-contain flex-1">
+                      {SCHOOL_STICKERS.filter(
+                        (s) =>
+                          stickerCategoryFilter === 'all' ||
+                          s.category === stickerCategoryFilter
+                      ).map((stk) => (
+                        <button
+                          key={stk.id}
+                          type="button"
+                          onClick={() => {
+                            setShowEmojiPicker(false);
+                            void sendPayload(encodeStickerMessage(stk.id));
+                          }}
+                          title={stk.label.replace(/\n/g, ' ')}
+                          aria-label={`Отправить стикер: ${stk.label.replace(/\n/g, ' ')}`}
+                          className="aspect-square p-0.5 rounded-2xl hover:bg-[#E5F6FE]/80 dark:hover:bg-slate-800 transition-transform active:scale-90 sm:hover:scale-105 cursor-pointer flex items-center justify-center"
+                        >
+                          <SchoolStickerSvg stickerId={stk.id} size="picker" />
+                        </button>
+                      ))}
+                    </div>
                   </motion.div>
                 ) : (
                   <motion.div
@@ -5967,6 +6350,89 @@ const ChatViewInner: React.FC<ChatViewProps> = ({
     return found ? found.id : null;
   }, [activeFeedMessages, feedUnreadDivider]);
 
+  // Telegram-accurate initial scroll: wait until feed DOM + messages are loaded,
+  // then jump straight to the FIRST UNREAD message (if any) or the VERY BOTTOM.
+  useEffect(() => {
+    if (!hasSelectedChat || !mobileShowFeed) return;
+    const el = feedScrollRef.current;
+    if (!el) return;
+
+    const needsInitial =
+      pendingInitialScrollChannelRef.current === channelStorageKey;
+
+    if (needsInitial) {
+      if (activeFeedMessages.length === 0) {
+        // Still waiting for Firestore messages to arrive for this chat
+        return;
+      }
+      pendingInitialScrollChannelRef.current = null;
+      forceScrollBottomRef.current = false;
+      prevCountRef.current = activeFeedMessages.length;
+
+      const applyJump = () => {
+        const scroller = feedScrollRef.current;
+        if (!scroller) return;
+        const targetUnreadId = cs.showUnreadDivider ? firstUnreadMsgId : null;
+        if (targetUnreadId) {
+          const unreadNode = scroller.querySelector<HTMLElement>(
+            `[data-msg-id="${targetUnreadId}"]`
+          );
+          if (unreadNode) {
+            const scRect = scroller.getBoundingClientRect();
+            const nodeRect = unreadNode.getBoundingClientRect();
+            const targetTop =
+              scroller.scrollTop + (nodeRect.top - scRect.top) - 96;
+            scroller.scrollTop = Math.max(0, targetTop);
+            lastScrollTopRef.current = scroller.scrollTop;
+            setFloatingDateVisible(false);
+            const distBottom =
+              scroller.scrollHeight -
+              scroller.scrollTop -
+              scroller.clientHeight;
+            setShowScrollBottomBtn(distBottom > 150);
+            return;
+          }
+        }
+        scroller.scrollTop = scroller.scrollHeight;
+        lastScrollTopRef.current = scroller.scrollTop;
+        setFloatingDateVisible(false);
+        setShowScrollBottomBtn(false);
+        setUnseenScrolledCount(0);
+      };
+
+      const rafId = window.requestAnimationFrame(() => {
+        applyJump();
+        // One short settle pass after fonts/audio cards finish measuring
+        window.setTimeout(applyJump, 120);
+      });
+      return () => window.cancelAnimationFrame(rafId);
+    }
+
+    // Live updates while chat is already open
+    const distanceFromBottom = el.scrollHeight - el.scrollTop - el.clientHeight;
+    const diff = activeFeedMessages.length - prevCountRef.current;
+    prevCountRef.current = activeFeedMessages.length;
+
+    if (forceScrollBottomRef.current || distanceFromBottom < 140) {
+      forceScrollBottomRef.current = false;
+      window.requestAnimationFrame(() => scrollFeedToBottom(false));
+    } else if (diff > 0) {
+      setUnseenScrolledCount((prev) => prev + diff);
+      if (enableSound) {
+        playSoftChatTone('receive');
+      }
+    }
+  }, [
+    channelStorageKey,
+    activeFeedMessages.length,
+    firstUnreadMsgId,
+    cs.showUnreadDivider,
+    hasSelectedChat,
+    mobileShowFeed,
+    scrollFeedToBottom,
+    enableSound,
+  ]);
+
   const selectConversation = (
     tab: 'general' | 'direct' | 'broadcast',
     threadAccountId?: string,
@@ -6036,6 +6502,8 @@ const ChatViewInner: React.FC<ChatViewProps> = ({
       updateChannelLastSeen(targetChannelKey, latestHere);
     }
 
+    pendingInitialScrollChannelRef.current = targetChannelKey;
+    forceScrollBottomRef.current = true;
     setActiveChannelTab(tab);
     if (threadAccountId) {
       setSelectedThreadAccountId(threadAccountId);
@@ -6688,6 +7156,33 @@ const ChatViewInner: React.FC<ChatViewProps> = ({
           animate={{ opacity: 1, x: 0, scale: 1 }}
           exit={shouldAnimate ? { opacity: 0, x: 28, scale: 0.99 } : undefined}
           transition={SPRING_UI}
+          onTouchStart={(e) => {
+            if (e.touches.length !== 1 || selectionMode) return;
+            const touch = e.touches[0];
+            if (touch.clientX < 28) {
+              backSwipeRef.current = {
+                startX: touch.clientX,
+                startY: touch.clientY,
+                active: true,
+              };
+            }
+          }}
+          onTouchEnd={(e) => {
+            const st = backSwipeRef.current;
+            backSwipeRef.current = null;
+            if (!st || !st.active || e.changedTouches.length !== 1) return;
+            const touch = e.changedTouches[0];
+            const dx = touch.clientX - st.startX;
+            const dy = touch.clientY - st.startY;
+            if (dx > 75 && Math.abs(dy) < 55) {
+              setMobileShowFeed(false);
+              setHasSelectedChat(false);
+              setActiveTouchMsgId(null);
+              setShowEmojiPicker(false);
+              setShowInfoDrawer(false);
+              exitSelectionMode();
+            }
+          }}
           className="flex flex-1 w-full h-full min-w-0 flex-col relative"
         >
           {/* Minimalist Telegram-Style Header with Short Unclipped Titles */}
@@ -7074,54 +7569,30 @@ const ChatViewInner: React.FC<ChatViewProps> = ({
             )}
             {cs.showOrbsAndSparkles && (
               <>
-                <motion.div
+                <div
                   aria-hidden="true"
-                  animate={
-                    shouldAnimate
-                      ? { x: [0, 28, -14, 0], y: [0, -24, 14, 0], scale: [1, 1.08, 0.96, 1] }
-                      : undefined
-                  }
-                  transition={{ duration: 14, repeat: Infinity, ease: 'easeInOut' }}
-                  className="pointer-events-none absolute -bottom-24 -left-20 w-96 h-96 rounded-full opacity-55"
+                  className="pointer-events-none absolute -bottom-24 -left-20 w-96 h-96 rounded-full opacity-50"
                   style={{ background: theme.glowColor }}
                 />
-                <motion.div
+                <div
                   aria-hidden="true"
-                  animate={
-                    shouldAnimate
-                      ? { x: [0, -22, 18, 0], y: [0, 20, -12, 0], scale: [1, 1.12, 0.94, 1] }
-                      : undefined
-                  }
-                  transition={{ duration: 18, repeat: Infinity, ease: 'easeInOut' }}
                   className="pointer-events-none absolute -top-28 -right-24 w-80 h-80 rounded-full opacity-35"
                   style={{ background: theme.glowColor }}
                 />
-                {shouldAnimate &&
-                  AMBIENT_SPARKLES.map((sp, spIdx) => (
-                    <motion.span
-                      key={spIdx}
-                      aria-hidden="true"
-                      animate={{
-                        opacity: [0.12, 0.55, 0.12],
-                        scale: [0.7, 1.35, 0.7],
-                        y: [0, -10, 0],
-                      }}
-                      transition={{
-                        duration: sp.dur,
-                        delay: sp.delay,
-                        repeat: Infinity,
-                        ease: 'easeInOut',
-                      }}
-                      style={{
-                        left: sp.left,
-                        top: sp.top,
-                        width: sp.size,
-                        height: sp.size,
-                        backgroundColor: accentHex,
-                      }}
-                      className="pointer-events-none absolute rounded-full blur-[0.5px]"
-                    />
-                  ))}
+                {AMBIENT_SPARKLES.slice(0, 6).map((sp, spIdx) => (
+                  <span
+                    key={spIdx}
+                    aria-hidden="true"
+                    style={{
+                      left: sp.left,
+                      top: sp.top,
+                      width: sp.size,
+                      height: sp.size,
+                      backgroundColor: accentHex,
+                    }}
+                    className="pointer-events-none absolute rounded-full opacity-30"
+                  />
+                ))}
               </>
             )}
             {cs.wallpaper === 'sky' && (
@@ -7136,14 +7607,12 @@ const ChatViewInner: React.FC<ChatViewProps> = ({
               />
             )}
             {cs.showWatermark && (
-              <motion.div
+              <div
                 aria-hidden="true"
-                animate={shouldAnimate ? { scale: [1.46, 1.54, 1.46], opacity: [0.045, 0.075, 0.045] } : undefined}
-                transition={{ duration: 7, repeat: Infinity, ease: 'easeInOut' }}
-                className="pointer-events-none absolute inset-0 flex items-center justify-center opacity-[0.055] dark:opacity-[0.045]"
+                className="pointer-events-none absolute inset-0 flex items-center justify-center opacity-[0.05] dark:opacity-[0.04]"
               >
-                <AtfalLogoEmblem size="lg" className="scale-100" />
-              </motion.div>
+                <AtfalLogoEmblem size="lg" className="scale-150" />
+              </div>
             )}
 
             {isInitializing ? (
@@ -7194,7 +7663,7 @@ const ChatViewInner: React.FC<ChatViewProps> = ({
                   setShowEmojiPicker(false);
                   setShowAttachMenu(false);
                 }}
-                className="relative z-10 h-full overflow-y-auto px-4 sm:px-8 pt-6 pb-8"
+                className="relative z-10 h-full overflow-y-auto overscroll-y-contain px-4 sm:px-8 pt-6 pb-8"
               >
                 <div className="max-w-4xl mx-auto w-full min-h-full flex flex-col">
                 {activeFeedMessages.length === 0 ? (
@@ -7275,6 +7744,18 @@ const ChatViewInner: React.FC<ChatViewProps> = ({
                         threadId: msgThreadId,
                       };
 
+                      const fullActionPayload: TelegramActionPayload = {
+                        ...actionPayload,
+                        previewText: getReadablePreview(
+                          msg.text,
+                          Boolean(msg.audioDataUrl),
+                          Boolean(msg.imageDataUrl)
+                        ),
+                      };
+
+                      const isMenuOpenForMsg =
+                        ctxMenuMsg?.id === msg.id || showActions;
+
                       const insideDotsButton = (
                         <motion.button
                           type="button"
@@ -7282,20 +7763,23 @@ const ChatViewInner: React.FC<ChatViewProps> = ({
                           whileTap={shouldAnimate ? { scale: 0.85 } : undefined}
                           onClick={(e) => {
                             e.stopPropagation();
-                            setActiveTouchMsgId((prevId) =>
-                              prevId === msg.id ? null : msg.id
-                            );
+                            setActiveTouchMsgId(null);
+                            setCtxMenuMsg(fullActionPayload);
                           }}
                           aria-label="Действия с сообщением"
                           title="Действия с сообщением"
                           className={`w-6 h-6 -mr-1 rounded-full flex items-center justify-center shrink-0 cursor-pointer transition-colors ${
-                            showActions
+                            isMenuOpenForMsg
                               ? 'bg-[#FFE135] text-[#0E2954] shadow-2xs'
                               : 'text-[#0E2954]/55 dark:text-slate-300/75 hover:bg-[#0E2954]/10 dark:hover:bg-white/10 hover:text-[#0E2954] dark:hover:text-white'
                           }`}
                         >
                           <motion.span
-                            animate={shouldAnimate ? { rotate: showActions ? 90 : 0 } : undefined}
+                            animate={
+                              shouldAnimate
+                                ? { rotate: isMenuOpenForMsg ? 90 : 0 }
+                                : undefined
+                            }
                             transition={SPRING_UI}
                             className="inline-flex"
                           >
@@ -7308,10 +7792,10 @@ const ChatViewInner: React.FC<ChatViewProps> = ({
                         return (
                           <motion.div
                             key={msg.id}
+                            data-day-label={formatDayDivider(msg.createdAtMs)}
                             ref={(el) => {
                               msgNodeMapRef.current[msg.id] = el;
                             }}
-                            layout={shouldAnimate ? 'position' : false}
                             initial={
                               shouldAnimate
                                 ? { opacity: 0, y: 18, scale: 0.94, rotate: -0.6 }
@@ -7373,80 +7857,105 @@ const ChatViewInner: React.FC<ChatViewProps> = ({
                                 <div className="flex-1 h-px bg-[#1D4ED8]/35 dark:bg-sky-400/35" />
                               </motion.div>
                             )}
-                            <motion.div
-                              whileHover={shouldAnimate ? { y: -2 } : undefined}
-                              transition={{ duration: 0.16 }}
-                              onDoubleClick={() => {
-                                if (cs.doubleTapHeart) {
-                                  toggleReaction(msg.id, cs.defaultDoubleTapEmoji);
-                                }
-                              }}
-                              className={`group relative max-w-2xl mx-auto my-2.5 rounded-2xl border bg-[#FFFDF5] dark:bg-[#152238] px-4 py-3.5 transition-shadow shadow-2xs ${
-                                isHighlighted
-                                  ? 'border-[#F59E0B] ring-4 ring-[#FFE135]/60'
-                                  : 'border-[#0E2954]/20 dark:border-slate-700'
+                            <div
+                              data-msg-id={msg.id}
+                              className={`transition-all duration-300 ${
+                                evaporatingMsgIds.has(msg.id)
+                                  ? 'opacity-0 scale-95 pointer-events-none'
+                                  : 'opacity-100 scale-100'
                               }`}
                             >
-                                <div className="flex items-center justify-between gap-2 mb-1.5">
-                                  <span className="text-xs font-black text-[#1D4ED8] dark:text-sky-300">
-                                    {msg.senderName}
-                                  </span>
-                                  <div className="relative flex items-center gap-1.5">
-                                    <motion.button
-                                      type="button"
-                                      whileHover={shouldAnimate ? { scale: 1.12 } : undefined}
-                                      whileTap={shouldAnimate ? { scale: 0.86 } : undefined}
-                                      onClick={(e) => {
-                                        e.stopPropagation();
-                                        setActiveTouchMsgId((p) =>
-                                          p === msg.id ? null : msg.id
-                                        );
-                                      }}
-                                      aria-label="Действия с сообщением"
-                                      title="Действия с сообщением"
-                                      className={`w-7 h-7 rounded-full flex items-center justify-center transition-colors cursor-pointer ${
-                                        showActions
-                                          ? 'bg-[#FFE135] text-[#0E2954]'
-                                          : 'text-[#0E2954]/55 dark:text-slate-400 hover:bg-[#E5F6FE] dark:hover:bg-slate-800 hover:text-[#0E2954]'
-                                      }`}
-                                    >
-                                      <motion.span
-                                        animate={shouldAnimate ? { rotate: showActions ? 90 : 0 } : undefined}
-                                        transition={SPRING_UI}
-                                        className="inline-flex"
-                                      >
-                                        <MoreVertical className="w-4 h-4" />
-                                      </motion.span>
-                                    </motion.button>
-                                    <AnimatePresence>
-                                      {showActions &&
-                                        renderMessageDropdownMenu(
-                                          { ...actionPayload, isMine: true },
-                                          openUpward
-                                        )}
-                                    </AnimatePresence>
-                                  </div>
-                                </div>
-                                {renderBubbleContent({
-                                  rawText: msg.text,
-                                  imageDataUrl: msg.imageDataUrl,
-                                  audioDataUrl: msg.audioDataUrl,
-                                  audioDurationSec: msg.audioDurationSec,
-                                  isMine: false,
-                                  isStaff: true,
-                                  timestampMs: msg.createdAtMs,
-                                  editedAtMs: msg.editedAtMs,
-                                  reactionEmoji,
-                                  msgId: msg.id,
-                                })}
-                                {activeBurstsForMsg.map((burst) => (
-                                  <FloatingReactionBurst
-                                    key={burst.id}
-                                    burst={burst}
-                                    alignRight={true}
-                                  />
-                                ))}
-                            </motion.div>
+                              <TelegramSwipeMessageRow
+                                isMine={true}
+                                canReply={false}
+                                quickReactEmoji={cs.defaultDoubleTapEmoji || '❤️'}
+                                selectionMode={selectionMode}
+                                isSelected={selectedMsgIds.has(msg.id)}
+                                disabled={evaporatingMsgIds.has(msg.id)}
+                                onToggleSelect={() => toggleSelectMsg(msg.id)}
+                                onSwipeReply={() => {}}
+                                onSwipeReact={() =>
+                                  toggleReaction(msg.id, cs.defaultDoubleTapEmoji || '❤️')
+                                }
+                                onLongPress={() => setCtxMenuMsg({ ...fullActionPayload, isMine: true })}
+                                onContextMenuOpen={() => setCtxMenuMsg({ ...fullActionPayload, isMine: true })}
+                              >
+                                <motion.div
+                                  data-msg-bubble="true"
+                                  whileHover={shouldAnimate ? { y: -2 } : undefined}
+                                  transition={{ duration: 0.16 }}
+                                  onDoubleClick={() => {
+                                    if (cs.doubleTapHeart) {
+                                      toggleReaction(msg.id, cs.defaultDoubleTapEmoji);
+                                    }
+                                  }}
+                                  className={`group relative max-w-2xl mx-auto my-2.5 rounded-2xl border bg-[#FFFDF5] dark:bg-[#152238] px-4 py-3.5 transition-shadow shadow-2xs ${
+                                    isHighlighted
+                                      ? 'border-[#F59E0B] ring-4 ring-[#FFE135]/60'
+                                      : 'border-[#0E2954]/20 dark:border-slate-700'
+                                  }`}
+                                >
+                                    <div className="flex items-center justify-between gap-2 mb-1.5">
+                                      <span className="text-xs font-black text-[#1D4ED8] dark:text-sky-300">
+                                        {msg.senderName}
+                                      </span>
+                                      <div className="relative flex items-center gap-1.5">
+                                        <motion.button
+                                          type="button"
+                                          whileHover={shouldAnimate ? { scale: 1.12 } : undefined}
+                                          whileTap={shouldAnimate ? { scale: 0.86 } : undefined}
+                                          onClick={(e) => {
+                                            e.stopPropagation();
+                                            setActiveTouchMsgId(null);
+                                            setCtxMenuMsg({
+                                              ...fullActionPayload,
+                                              isMine: true,
+                                            });
+                                          }}
+                                          aria-label="Действия с сообщением"
+                                          title="Действия с сообщением"
+                                          className={`w-7 h-7 rounded-full flex items-center justify-center transition-colors cursor-pointer ${
+                                            isMenuOpenForMsg
+                                              ? 'bg-[#FFE135] text-[#0E2954]'
+                                              : 'text-[#0E2954]/55 dark:text-slate-400 hover:bg-[#E5F6FE] dark:hover:bg-slate-800 hover:text-[#0E2954]'
+                                          }`}
+                                        >
+                                          <motion.span
+                                            animate={
+                                              shouldAnimate
+                                                ? { rotate: isMenuOpenForMsg ? 90 : 0 }
+                                                : undefined
+                                            }
+                                            transition={SPRING_UI}
+                                            className="inline-flex"
+                                          >
+                                            <MoreVertical className="w-4 h-4" />
+                                          </motion.span>
+                                        </motion.button>
+                                      </div>
+                                    </div>
+                                    {renderBubbleContent({
+                                      rawText: msg.text,
+                                      imageDataUrl: msg.imageDataUrl,
+                                      audioDataUrl: msg.audioDataUrl,
+                                      audioDurationSec: msg.audioDurationSec,
+                                      isMine: false,
+                                      isStaff: true,
+                                      timestampMs: msg.createdAtMs,
+                                      editedAtMs: msg.editedAtMs,
+                                      reactionEmoji,
+                                      msgId: msg.id,
+                                    })}
+                                    {activeBurstsForMsg.map((burst) => (
+                                      <FloatingReactionBurst
+                                        key={burst.id}
+                                        burst={burst}
+                                        alignRight={true}
+                                      />
+                                    ))}
+                                </motion.div>
+                              </TelegramSwipeMessageRow>
+                            </div>
                           </motion.div>
                         );
                       }
@@ -7454,10 +7963,10 @@ const ChatViewInner: React.FC<ChatViewProps> = ({
                       return (
                         <motion.div
                           key={msg.id}
+                          data-day-label={formatDayDivider(msg.createdAtMs)}
                           ref={(el) => {
                             msgNodeMapRef.current[msg.id] = el;
                           }}
-                          layout={shouldAnimate ? 'position' : false}
                           initial={
                             shouldAnimate
                               ? {
@@ -7531,11 +8040,34 @@ const ChatViewInner: React.FC<ChatViewProps> = ({
                             </motion.div>
                           )}
 
+                          <TelegramSwipeMessageRow
+                            isMine={msg.isMine}
+                            canReply={isLoggedIn}
+                            quickReactEmoji={cs.defaultDoubleTapEmoji || '❤️'}
+                            selectionMode={selectionMode}
+                            isSelected={selectedMsgIds.has(msg.id)}
+                            disabled={evaporatingMsgIds.has(msg.id)}
+                            onToggleSelect={() => toggleSelectMsg(msg.id)}
+                            onSwipeReply={() =>
+                              handleStartReply(
+                                msg.id,
+                                msg.senderName,
+                                msg.text,
+                                Boolean(msg.audioDataUrl),
+                                Boolean(msg.imageDataUrl)
+                              )
+                            }
+                            onSwipeReact={() =>
+                              toggleReaction(msg.id, cs.defaultDoubleTapEmoji || '❤️')
+                            }
+                            onLongPress={() => setCtxMenuMsg(fullActionPayload)}
+                            onContextMenuOpen={() => setCtxMenuMsg(fullActionPayload)}
+                          >
                           <div
                             data-msg-id={msg.id}
                             className={`group flex items-end gap-2.5 transition-all duration-300 ${
                               evaporatingMsgIds.has(msg.id)
-                                ? 'opacity-0 scale-95 blur-[3px] pointer-events-none'
+                                ? 'opacity-0 scale-95 pointer-events-none'
                                 : 'opacity-100 scale-100'
                             } ${
                               msg.isMine ? 'justify-end' : 'justify-start'
@@ -7733,6 +8265,7 @@ const ChatViewInner: React.FC<ChatViewProps> = ({
                               </AnimatePresence>
                             </div>
                           </div>
+                          </TelegramSwipeMessageRow>
                         </motion.div>
                       );
                     })}
@@ -7741,6 +8274,23 @@ const ChatViewInner: React.FC<ChatViewProps> = ({
                 </div>
               </div>
             )}
+
+            {/* Floating Telegram-style Date Pill (outside scroll container to prevent layout shift / flicker) */}
+            <AnimatePresence>
+              {floatingDateVisible && floatingDateLabel && !isInitializing && (
+                <motion.div
+                  initial={shouldAnimate ? { opacity: 0, y: -8 } : false}
+                  animate={{ opacity: 1, y: 0 }}
+                  exit={shouldAnimate ? { opacity: 0, y: -6 } : undefined}
+                  transition={{ duration: 0.18 }}
+                  className="pointer-events-none absolute top-3 left-1/2 -translate-x-1/2 z-30"
+                >
+                  <span className="inline-block px-3.5 py-1 rounded-full bg-[#0E2954]/92 dark:bg-slate-800/95 text-white text-[11px] font-bold shadow-md border border-white/15 whitespace-nowrap">
+                    {floatingDateLabel}
+                  </span>
+                </motion.div>
+              )}
+            </AnimatePresence>
 
             {/* Floating Scroll-to-Bottom Button */}
             <AnimatePresence>
@@ -7792,14 +8342,80 @@ const ChatViewInner: React.FC<ChatViewProps> = ({
             </AnimatePresence>
           </div>
 
-          {/* Composer Dock (short single-word placeholder) */}
-          {!isInitializing &&
+          {/* Multi-Select Action Bar OR Composer Dock */}
+          {selectionMode ? (
+            <div className="relative z-40 px-3 sm:px-6 py-3 pb-[calc(0.75rem+env(safe-area-inset-bottom))] border-t border-[#0E2954]/15 dark:border-slate-800 bg-[#FFFDF5]/95 dark:bg-[#0F172A]/95 backdrop-blur-md">
+              <div className="max-w-4xl mx-auto flex items-center justify-between gap-2">
+                <div className="flex items-center gap-2 min-w-0">
+                  <button
+                    type="button"
+                    onClick={exitSelectionMode}
+                    aria-label="Отменить выбор"
+                    className="w-9 h-9 rounded-full bg-slate-100 dark:bg-slate-800 text-[#0E2954] dark:text-slate-200 flex items-center justify-center cursor-pointer hover:bg-slate-200 dark:hover:bg-slate-700 shrink-0"
+                  >
+                    <X className="w-4 h-4" />
+                  </button>
+                  <span className="text-xs sm:text-sm font-extrabold text-[#0E2954] dark:text-white truncate">
+                    Выбрано: {selectedMsgIds.size}
+                  </span>
+                </div>
+                <div className="flex items-center gap-1.5 shrink-0">
+                  <button
+                    type="button"
+                    onClick={handleBulkCopy}
+                    title="Копировать"
+                    aria-label="Копировать выбранные"
+                    className="h-9 px-2.5 sm:px-3 rounded-full bg-[#E5F6FE] dark:bg-slate-800 border border-[#1D4ED8]/30 text-[#0E2954] dark:text-slate-100 text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer hover:bg-[#D0ECFC] dark:hover:bg-slate-700"
+                  >
+                    <Copy className="w-3.5 h-3.5" />
+                    <span className="hidden sm:inline">Копия</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleBulkBookmark}
+                    title="В закладки"
+                    aria-label="Добавить выбранные в закладки"
+                    className="h-9 px-2.5 sm:px-3 rounded-full bg-[#FEF3C7] dark:bg-amber-950/50 border border-amber-400/50 text-[#92400E] dark:text-amber-200 text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer"
+                  >
+                    <Bookmark className="w-3.5 h-3.5" />
+                    <span className="hidden sm:inline">Закладки</span>
+                  </button>
+                  {isLoggedIn && (
+                    <button
+                      type="button"
+                      onClick={() => setForwardQueue(selectedPayloads)}
+                      title="Переслать"
+                      aria-label="Переслать выбранные"
+                      className="h-9 px-2.5 sm:px-3 rounded-full bg-emerald-50 dark:bg-emerald-950/50 border border-emerald-500/40 text-emerald-700 dark:text-emerald-300 text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer"
+                    >
+                      <Forward className="w-3.5 h-3.5" />
+                      <span className="hidden sm:inline">Переслать</span>
+                    </button>
+                  )}
+                  {selectedPayloads.some((m) => m.canDelete) && (
+                    <button
+                      type="button"
+                      onClick={handleBulkDelete}
+                      title="Удалить выбранные"
+                      aria-label="Удалить выбранные"
+                      className="h-9 px-2.5 sm:px-3 rounded-full bg-rose-50 dark:bg-rose-950/50 border border-rose-400/50 text-rose-600 dark:text-rose-300 text-xs font-extrabold inline-flex items-center gap-1.5 cursor-pointer"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                      <span className="hidden sm:inline">Удалить</span>
+                    </button>
+                  )}
+                </div>
+              </div>
+            </div>
+          ) : (
+            !isInitializing &&
             !(activeChannelTab === 'direct' && !isLoggedIn) &&
             renderComposerArea(
               activeChannelTab === 'broadcast'
                 ? 'Объявление...'
                 : 'Сообщение...'
-            )}
+            )
+          )}
         </motion.section>
         )}
         </AnimatePresence>
@@ -7807,13 +8423,24 @@ const ChatViewInner: React.FC<ChatViewProps> = ({
         {/* 3. RIGHT COLLAPSIBLE INFO & MEDIA DRAWER */}
         <AnimatePresence>
           {showInfoDrawer && (
-            <motion.aside
-              initial={shouldAnimate ? { opacity: 0, x: 36 } : false}
-              animate={{ opacity: 1, x: 0 }}
-              exit={shouldAnimate ? { opacity: 0, x: 36 } : undefined}
-              transition={SPRING_UI}
-              className="fixed md:static inset-y-0 right-0 z-30 w-full max-w-xs sm:w-80 shrink-0 flex flex-col border-l-2 border-[#0E2954]/15 dark:border-slate-800 bg-[#FFFDF5] dark:bg-[#0E182B] shadow-xl md:shadow-none"
-            >
+            <>
+              <motion.div
+                key="info-drawer-scrim"
+                initial={shouldAnimate ? { opacity: 0 } : false}
+                animate={{ opacity: 1 }}
+                exit={shouldAnimate ? { opacity: 0 } : undefined}
+                transition={{ duration: 0.16 }}
+                onClick={() => setShowInfoDrawer(false)}
+                className="fixed inset-0 z-[55] bg-[#0B1528]/40 md:hidden"
+              />
+              <motion.aside
+                key="info-drawer-panel"
+                initial={shouldAnimate ? { opacity: 0, x: 36 } : false}
+                animate={{ opacity: 1, x: 0 }}
+                exit={shouldAnimate ? { opacity: 0, x: 36 } : undefined}
+                transition={SPRING_UI}
+                className="fixed md:static inset-y-0 right-0 z-[60] w-full max-w-xs sm:w-80 shrink-0 flex flex-col border-l-2 border-[#0E2954]/15 dark:border-slate-800 bg-[#FFFDF5] dark:bg-[#0E182B] shadow-2xl md:shadow-none pt-[env(safe-area-inset-top)] pb-[env(safe-area-inset-bottom)]"
+              >
               <div className="px-4 py-3 border-b-2 border-[#DCE8F5] dark:border-slate-800 flex items-center justify-between gap-2">
                 <div className="flex items-center gap-2 font-display font-black text-sm">
                   <Info className="w-4 h-4 text-[#1D4ED8] dark:text-sky-400" />
@@ -8129,7 +8756,8 @@ const ChatViewInner: React.FC<ChatViewProps> = ({
                   </div>
                 )}
               </div>
-            </motion.aside>
+              </motion.aside>
+            </>
           )}
         </AnimatePresence>
       </div>
@@ -8870,6 +9498,85 @@ const ChatViewInner: React.FC<ChatViewProps> = ({
       <MessageEvaporationOverlay
         bursts={evaporationBursts}
         onBurstComplete={handleEvaporationComplete}
+      />
+      {/* Telegram-style Long-Press / Right-Click Context Menu */}
+      <TelegramContextMenu
+        msg={ctxMenuMsg}
+        reactionEmoji={ctxMenuMsg ? localReactions[ctxMenuMsg.id] : undefined}
+        isBookmarked={ctxMenuMsg ? Boolean(bookmarksMap[ctxMenuMsg.id]) : false}
+        isPinned={ctxMenuMsg ? activePinned?.id === ctxMenuMsg.id : false}
+        canReply={isLoggedIn && activeChannelTab !== 'broadcast'}
+        onClose={() => setCtxMenuMsg(null)}
+        onReact={(em) => {
+          if (ctxMenuMsg) toggleReaction(ctxMenuMsg.id, em);
+        }}
+        onReply={() => {
+          if (!ctxMenuMsg) return;
+          handleStartReply(
+            ctxMenuMsg.id,
+            ctxMenuMsg.senderName,
+            ctxMenuMsg.text,
+            Boolean(ctxMenuMsg.audioDataUrl),
+            Boolean(ctxMenuMsg.imageDataUrl)
+          );
+        }}
+        onEdit={() => {
+          if (!ctxMenuMsg) return;
+          handleStartEdit(
+            ctxMenuMsg.id,
+            ctxMenuMsg.senderName,
+            ctxMenuMsg.text,
+            Boolean(ctxMenuMsg.audioDataUrl || ctxMenuMsg.imageDataUrl),
+            ctxMenuMsg.threadId
+          );
+        }}
+        onForward={() => {
+          if (ctxMenuMsg) setForwardQueue([ctxMenuMsg]);
+        }}
+        onSelect={() => {
+          if (!ctxMenuMsg) return;
+          setSelectionMode(true);
+          setSelectedMsgIds(new Set([ctxMenuMsg.id]));
+        }}
+        onTogglePin={() => {
+          if (!ctxMenuMsg) return;
+          toggleLocalPin(
+            ctxMenuMsg.id,
+            ctxMenuMsg.senderName,
+            ctxMenuMsg.text,
+            Boolean(ctxMenuMsg.audioDataUrl),
+            Boolean(ctxMenuMsg.imageDataUrl)
+          );
+        }}
+        onToggleBookmark={() => {
+          if (ctxMenuMsg) toggleBookmark(ctxMenuMsg.id);
+        }}
+        onCopy={() => {
+          if (ctxMenuMsg) handleCopyText(ctxMenuMsg.id, ctxMenuMsg.text);
+        }}
+        onSpeak={() => {
+          if (ctxMenuMsg) speakMessageText(ctxMenuMsg.text);
+        }}
+        onMarkUnread={() => {
+          if (ctxMenuMsg) markUnreadFromMsg(ctxMenuMsg);
+        }}
+        onDelete={() => {
+          if (!ctxMenuMsg) return;
+          handleDeleteMessage(
+            ctxMenuMsg.id,
+            ctxMenuMsg.threadId,
+            ctxMenuMsg.isMine
+          );
+        }}
+      />
+      {/* Forward Message Picker Modal */}
+      <ForwardMessageModal
+        messagesCount={forwardQueue.length}
+        isOpen={forwardQueue.length > 0}
+        targets={forwardTargets}
+        isSending={isForwarding}
+        onClose={() => setForwardQueue([])}
+        onSelectTarget={handleForwardToTarget}
       />
       {/* User / Staff Profile Card Modal */}
       <UserProfileCardModal
