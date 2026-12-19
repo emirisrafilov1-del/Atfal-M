@@ -80,6 +80,17 @@ service cloud.firestore {
       return get(/databases/$(database)/documents/ustaz_members/$(request.auth.uid)).data.displayName;
     }
 
+    function staffBaseName(name) {
+      return name.trim().replace('\\s*\\([^)]*\\)\\s*$', '').trim();
+    }
+
+    function isValidDirectThreadId(threadId) {
+      return threadId is string
+        && threadId.size() >= 20
+        && threadId.size() <= 64
+        && threadId.matches('^stu_(0[1-9]|1[0-4])__[a-f0-9]{16}$');
+    }
+
     function isStudentLoggedIn() {
       return isSignedIn()
         && exists(/databases/$(database)/documents/student_sessions/$(request.auth.uid))
@@ -167,11 +178,11 @@ service cloud.firestore {
             data.keys().hasAll(['audioDataUrl', 'audioDurationSec'])
             && data.audioDataUrl is string
             && data.audioDataUrl.size() >= 30
-            && data.audioDataUrl.size() <= 260000
+            && data.audioDataUrl.size() <= 650000
             && data.audioDataUrl.matches('^data:audio/(webm|ogg|mp4|mpeg|aac|wav|x-m4a)([;][ a-zA-Z0-9_=+.,\\-]+)*;base64,[A-Za-z0-9+/=]+$')
             && data.audioDurationSec is int
             && data.audioDurationSec >= 1
-            && data.audioDurationSec <= 60
+            && data.audioDurationSec <= 180
           )
         )
         && (
@@ -291,6 +302,106 @@ service cloud.firestore {
         && data.ustazName is string
         && data.ustazName.size() >= 1
         && data.ustazName.size() <= 60
+        && data.senderRole in ['student', 'ustaz']
+        && isValidId(data.senderUid)
+        && data.senderName is string
+        && data.senderName.size() >= 1
+        && data.senderName.size() <= 60
+        && isValidMessagePayload(data)
+        && data.createdAt is timestamp;
+    }
+
+    function isValidDirectThread(data, threadId) {
+      return data.keys().hasAll([
+          'threadId',
+          'studentUid',
+          'studentName',
+          'ustazName',
+          'recipientStaffKey',
+          'lastMessagePreview',
+          'lastSenderRole',
+          'unreadForUstaz',
+          'unreadForStudent',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'threadId',
+          'studentUid',
+          'studentName',
+          'ustazName',
+          'recipientStaffKey',
+          'lastMessagePreview',
+          'lastSenderRole',
+          'unreadForUstaz',
+          'unreadForStudent',
+          'createdAt',
+          'updatedAt'
+        ])
+        && isValidDirectThreadId(data.threadId)
+        && data.threadId == threadId
+        && isValidStudentAccountId(data.studentUid)
+        && data.studentName is string
+        && data.studentName.size() >= 1
+        && data.studentName.size() <= 60
+        && data.ustazName is string
+        && data.ustazName.size() >= 1
+        && data.ustazName.size() <= 60
+        && data.recipientStaffKey is string
+        && data.recipientStaffKey.size() >= 1
+        && data.recipientStaffKey.size() <= 60
+        && data.recipientStaffKey == staffBaseName(data.ustazName)
+        && data.lastMessagePreview is string
+        && data.lastMessagePreview.size() <= 160
+        && data.lastSenderRole in ['student', 'ustaz']
+        && data.unreadForUstaz is bool
+        && data.unreadForStudent is bool
+        && data.createdAt is timestamp
+        && data.updatedAt == request.time;
+    }
+
+    function isValidScopedDirectMessage(data, threadId) {
+      return data.keys().hasAll([
+          'threadId',
+          'studentUid',
+          'studentName',
+          'ustazName',
+          'recipientStaffKey',
+          'senderRole',
+          'senderUid',
+          'senderName',
+          'text',
+          'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'threadId',
+          'studentUid',
+          'studentName',
+          'ustazName',
+          'recipientStaffKey',
+          'senderRole',
+          'senderUid',
+          'senderName',
+          'text',
+          'createdAt',
+          'audioDataUrl',
+          'audioDurationSec',
+          'imageDataUrl',
+          'editedAt'
+        ])
+        && isValidDirectThreadId(data.threadId)
+        && data.threadId == threadId
+        && isValidStudentAccountId(data.studentUid)
+        && data.studentName is string
+        && data.studentName.size() >= 1
+        && data.studentName.size() <= 60
+        && data.ustazName is string
+        && data.ustazName.size() >= 1
+        && data.ustazName.size() <= 60
+        && data.recipientStaffKey is string
+        && data.recipientStaffKey.size() >= 1
+        && data.recipientStaffKey.size() <= 60
+        && data.recipientStaffKey == staffBaseName(data.ustazName)
         && data.senderRole in ['student', 'ustaz']
         && isValidId(data.senderUid)
         && data.senderName is string
@@ -698,6 +809,152 @@ service cloud.firestore {
           && incoming().readerRole == existing().readerRole
           && incoming().diff(existing()).affectedKeys().hasOnly(['readerUid', 'readerName', 'lastReadAt']);
         allow delete: if false;
+      }
+    }
+
+    // --- Strictly Isolated 1-on-1 Student <-> Single Staff Member Threads ---
+    match /direct_threads/{threadId} {
+      allow get: if isSignedIn()
+        && isValidDirectThreadId(threadId)
+        && (
+          (isStudentLoggedIn() && threadId.matches('^' + studentAccountId() + '__[a-f0-9]{16}$'))
+          || (
+            isUstaz()
+            && (resource == null || resource.data.recipientStaffKey == staffBaseName(ustazDisplayName()))
+          )
+        );
+      allow list: if isSignedIn()
+        && (
+          (isStudentLoggedIn() && resource.data.studentUid == studentAccountId())
+          || (isUstaz() && resource.data.recipientStaffKey == staffBaseName(ustazDisplayName()))
+        )
+        && request.query.limit != null
+        && request.query.limit <= 100;
+      allow create: if isSignedIn()
+        && isValidDirectThreadId(threadId)
+        && isValidDirectThread(incoming(), threadId)
+        && incoming().createdAt == request.time
+        && (
+          (
+            isStudentLoggedIn()
+            && studentAccountId() == incoming().studentUid
+            && incoming().studentName == studentDisplayName()
+          )
+          ||
+          (
+            isUstaz()
+            && incoming().studentName == studentOfficialName(incoming().studentUid)
+            && incoming().recipientStaffKey == staffBaseName(ustazDisplayName())
+          )
+        );
+      allow update: if isSignedIn()
+        && isValidDirectThreadId(threadId)
+        && isValidDirectThread(incoming(), threadId)
+        && incoming().threadId == existing().threadId
+        && incoming().studentUid == existing().studentUid
+        && incoming().studentName == existing().studentName
+        && incoming().ustazName == existing().ustazName
+        && incoming().recipientStaffKey == existing().recipientStaffKey
+        && incoming().createdAt == existing().createdAt
+        && (
+          (isStudentLoggedIn() && existing().studentUid == studentAccountId())
+          || (isUstaz() && existing().recipientStaffKey == staffBaseName(ustazDisplayName()))
+        )
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'lastMessagePreview',
+          'lastSenderRole',
+          'unreadForUstaz',
+          'unreadForStudent',
+          'updatedAt'
+        ]);
+      allow delete: if isUstaz()
+        && isValidDirectThreadId(threadId)
+        && existing().recipientStaffKey == staffBaseName(ustazDisplayName());
+
+      match /messages/{messageId} {
+        allow get: if isSignedIn()
+          && isValidDirectThreadId(threadId)
+          && isValidId(messageId)
+          && (
+            (isStudentLoggedIn() && threadId.matches('^' + studentAccountId() + '__[a-f0-9]{16}$'))
+            || (
+              isUstaz()
+              && exists(/databases/$(database)/documents/direct_threads/$(threadId))
+              && get(/databases/$(database)/documents/direct_threads/$(threadId)).data.recipientStaffKey == staffBaseName(ustazDisplayName())
+            )
+          );
+        allow list: if isSignedIn()
+          && isValidDirectThreadId(threadId)
+          && (
+            (isStudentLoggedIn() && threadId.matches('^' + studentAccountId() + '__[a-f0-9]{16}$'))
+            || (
+              isUstaz()
+              && exists(/databases/$(database)/documents/direct_threads/$(threadId))
+              && get(/databases/$(database)/documents/direct_threads/$(threadId)).data.recipientStaffKey == staffBaseName(ustazDisplayName())
+            )
+          )
+          && request.query.limit != null
+          && request.query.limit <= 100;
+        allow create: if isSignedIn()
+          && isValidDirectThreadId(threadId)
+          && isValidId(messageId)
+          && isValidScopedDirectMessage(incoming(), threadId)
+          && incoming().senderUid == request.auth.uid
+          && incoming().createdAt == request.time
+          && !incoming().keys().hasAny(['editedAt'])
+          && existsAfter(/databases/$(database)/documents/direct_threads/$(threadId))
+          && incoming().studentUid == getAfter(/databases/$(database)/documents/direct_threads/$(threadId)).data.studentUid
+          && incoming().recipientStaffKey == getAfter(/databases/$(database)/documents/direct_threads/$(threadId)).data.recipientStaffKey
+          && (
+            (
+              isStudentLoggedIn()
+              && studentAccountId() == incoming().studentUid
+              && incoming().senderRole == 'student'
+              && incoming().senderName == studentDisplayName()
+            )
+            ||
+            (
+              isUstaz()
+              && incoming().senderRole == 'ustaz'
+              && incoming().senderName == ustazDisplayName()
+              && incoming().recipientStaffKey == staffBaseName(ustazDisplayName())
+            )
+          );
+        allow update: if isSignedIn()
+          && isValidDirectThreadId(threadId)
+          && isValidId(messageId)
+          && isValidScopedDirectMessage(incoming(), threadId)
+          && incoming().diff(existing()).affectedKeys().hasOnly(['text', 'editedAt'])
+          && incoming().editedAt == request.time
+          && incoming().createdAt == existing().createdAt
+          && incoming().threadId == existing().threadId
+          && incoming().senderUid == existing().senderUid
+          && incoming().senderRole == existing().senderRole
+          && incoming().senderName == existing().senderName
+          && incoming().studentUid == existing().studentUid
+          && incoming().studentName == existing().studentName
+          && incoming().ustazName == existing().ustazName
+          && incoming().recipientStaffKey == existing().recipientStaffKey
+          && (
+            (
+              isUstaz()
+              && existing().senderRole == 'ustaz'
+              && existing().recipientStaffKey == staffBaseName(ustazDisplayName())
+            )
+            ||
+            (
+              isStudentLoggedIn()
+              && studentAccountId() == existing().studentUid
+              && existing().senderRole == 'student'
+            )
+          );
+        allow delete: if isSignedIn()
+          && isValidDirectThreadId(threadId)
+          && isValidId(messageId)
+          && (
+            (isUstaz() && existing().recipientStaffKey == staffBaseName(ustazDisplayName()))
+            || (isStudentLoggedIn() && studentAccountId() == existing().studentUid && existing().senderUid == request.auth.uid)
+          );
       }
     }
   }

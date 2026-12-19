@@ -13,10 +13,7 @@ import { ChatView } from './components/ChatView';
 import { GradebookView } from './components/GradebookView';
 import { HomeworkView } from './components/HomeworkView';
 import { LeaderboardPage } from './components/LeaderboardPage';
-import {
-  OfflineIndicator,
-  PWAInstallBanner,
-} from './components/PWAInstallBanner';
+import { OfflineIndicator } from './components/PWAInstallBanner';
 import { ScheduleView } from './components/ScheduleView';
 import { SchoolBackdrop } from './components/SchoolBackdrop';
 import { SettingsView } from './components/SettingsView';
@@ -25,6 +22,7 @@ import {
   APP_THEMES,
   AppSettings,
   DailyHabitItem,
+  DEFAULT_CHAT_SETTINGS,
   DEFAULT_SETTINGS,
   getDaysForPreset,
   getSubjectStats,
@@ -110,6 +108,10 @@ function loadSettings(): AppSettings {
           : savedLinks.customLinks || [],
       defaultMeetingUrl:
         parsed.defaultMeetingUrl || savedLinks.defaultMeetingUrl || '',
+      chatSettings: {
+        ...DEFAULT_CHAT_SETTINGS,
+        ...(parsed.chatSettings || {}),
+      },
     };
   } catch {
     return DEFAULT_SETTINGS;
@@ -147,7 +149,31 @@ export default function App() {
     new Date().toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit' })
   );
 
-  const activeTheme = APP_THEMES[settings.theme] || APP_THEMES.sunny;
+  const [systemPrefersDark, setSystemPrefersDark] = useState<boolean>(() => {
+    if (typeof window === 'undefined' || !window.matchMedia) return false;
+    return window.matchMedia('(prefers-color-scheme: dark)').matches;
+  });
+
+  useEffect(() => {
+    if (typeof window === 'undefined' || !window.matchMedia) return;
+    const mq = window.matchMedia('(prefers-color-scheme: dark)');
+    const onChange = (e: MediaQueryListEvent) => setSystemPrefersDark(e.matches);
+    setSystemPrefersDark(mq.matches);
+    mq.addEventListener('change', onChange);
+    return () => mq.removeEventListener('change', onChange);
+  }, []);
+
+  const effectiveThemeMode =
+    settings.themeMode || (settings.theme === 'night' ? 'dark' : 'light');
+  const resolvedThemeId =
+    effectiveThemeMode === 'dark'
+      ? 'night'
+      : effectiveThemeMode === 'system'
+        ? systemPrefersDark
+          ? 'night'
+          : 'sunny'
+        : 'sunny';
+  const activeTheme = APP_THEMES[resolvedThemeId] || APP_THEMES.sunny;
   const effectiveIntensity: AnimationIntensity =
     !settings.enableAnimations || prefersReduced
       ? 'off'
@@ -554,8 +580,6 @@ export default function App() {
             : 'relative z-10 flex-1 min-w-0 max-w-6xl w-full mx-auto px-3 sm:px-6 py-4 sm:py-8'
         }
       >
-        {!isChatTab && <PWAInstallBanner hidden={activeTab === 'schedule'} />}
-
         {authNotice && activeTab !== 'gradebook' && !isChatTab && (
           <div className="mb-6 p-3.5 rounded-2xl bg-[#FEF2F2] border border-[#FCA5A5] text-[#991B1B] text-sm flex items-center justify-between gap-3">
             <span>{authNotice}</span>
@@ -670,6 +694,7 @@ export default function App() {
               onToggleSound={() =>
                 handleUpdateSettings({ enableSound: !settings.enableSound })
               }
+              chatSettings={settings.chatSettings}
               onOpenChatChange={setIsInsideOpenChat}
               onNavigateTab={handleSelectTab}
             />

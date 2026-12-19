@@ -188,15 +188,15 @@ export const LeaderboardPage: React.FC<LeaderboardPageProps> = ({
   return (
     <div className="space-y-6">
       <PosterHeroHeader
-        title="Топ класса 5М"
-        badgeText="Класс 5М"
+        title="Топ 5М"
+        badgeText="5М"
         subtitle={
           lastUpdated
-            ? `Рейтинг по 7 предметам · обновлено в ${lastUpdated.toLocaleTimeString(
-                'ru-RU',
-                { hour: '2-digit', minute: '2-digit' }
-              )}`
-            : 'Рейтинг учеников по среднему баллу и выполнению ДЗ'
+            ? `Обновлено в ${lastUpdated.toLocaleTimeString('ru-RU', {
+                hour: '2-digit',
+                minute: '2-digit',
+              })}`
+            : 'Рейтинг учеников'
         }
         frameColorHex={frameColorHex}
         animationIntensity={animationIntensity}

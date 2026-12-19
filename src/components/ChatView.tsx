@@ -22,9 +22,12 @@ import {
   Eye,
   EyeOff,
   FileText,
+  Globe,
+  HelpCircle,
   ImagePlus,
   Info,
   KeyRound,
+  Lightbulb,
   Link2,
   ListChecks,
   Lock,
@@ -60,6 +63,8 @@ import {
   AnimationIntensity,
   APP_THEMES,
   BorderStyle,
+  ChatSettings,
+  DEFAULT_CHAT_SETTINGS,
   ThemeConfig,
 } from '../data/schoolData';
 import {
@@ -67,6 +72,7 @@ import {
   BroadcastMessageItem,
   CLASS_5M_DEFAULT_USTAZ_ROSTER,
   CLASS_5M_STUDENT_ACCOUNTS,
+  computeDirectThreadId,
   DEFAULT_USTAZ_NAME,
   deleteBroadcastMessage,
   deleteDirectMessage,
@@ -85,6 +91,7 @@ import {
   getCurrentStudentSession,
   getCurrentUstazMember,
   getFirebaseConsoleLinks,
+  getStaffProfileMeta,
   getUstazRoster,
   ImageAttachment,
   InvalidStudentPasswordError,
@@ -99,22 +106,20 @@ import {
   MAX_CHAT_TEXT_LENGTH,
   MAX_IMAGE_DATA_URL_LENGTH,
   MAX_VOICE_SECONDS,
-  ReadCursorItem,
+  normalizeStaffBaseName,
   sendBroadcastMessage,
   sendDirectMessage,
   sendGeneralMessage,
+  StaffRoleType,
   StudentSessionProfile,
   StudentThreadSummary,
-  subscribeAllStudentThreads,
   subscribeBroadcasts,
-  subscribeChannelReadCursors,
-  subscribeDirectReadCursors,
   subscribeGeneralMessages,
   subscribeLoggedInStudentAccountIds,
+  subscribeStaffDirectThreads,
+  subscribeStudentDirectThreads,
   subscribeStudentThreadMessages,
   testFirestoreConnection,
-  upsertChannelReadCursor,
-  upsertDirectReadCursor,
   UstazMemberProfile,
   VoiceAttachment,
 } from '../services/chatFirebase';
@@ -126,6 +131,22 @@ import {
 } from '../services/gradebookCache';
 import { filterClass5MSubjects } from '../utils/gradebookParser';
 import {
+  EvaporationBurst,
+  MessageEvaporationOverlay,
+} from './MessageEvaporationOverlay';
+import {
+  encodeStickerMessage,
+  parseStickerIdFromText,
+  SCHOOL_STICKER_MAP,
+  SCHOOL_STICKERS,
+  SchoolStickerSvg,
+} from './SchoolStickers';
+import {
+  ProfileCardData,
+  UserProfileCardModal,
+} from './UserProfileCardModal';
+import {
+  AUDIO_RECORDING_CONSTRAINTS,
   blobToDataUrl,
   LiveVoiceMeter,
   pickSupportedAudioMimeType,
@@ -151,6 +172,7 @@ interface ChatViewProps {
   borderStyle?: BorderStyle;
   enableSound?: boolean;
   onToggleSound?: () => void;
+  chatSettings?: ChatSettings;
   onCloseChat?: () => void;
   onOpenChatChange?: (isOpen: boolean) => void;
   onNavigateTab?: (tab: ChatNavTab) => void;
@@ -167,23 +189,13 @@ interface EditingTarget {
   senderName: string;
   originalText: string;
   hasMedia: boolean;
-  studentUid?: string;
+  threadId?: string;
 }
 
 interface PinnedMessageEntry {
   id: string;
   senderName: string;
   preview: string;
-}
-
-interface ReadersModalTarget {
-  id: string;
-  senderName: string;
-  senderRole: 'student' | 'ustaz';
-  senderAccountId: string;
-  senderUid: string;
-  preview: string;
-  createdAtMs: number;
 }
 
 type InfoDrawerTab = 'info' | 'photos' | 'voice' | 'bookmarks';
@@ -420,7 +432,11 @@ function formatDayDivider(ms: number): string {
 
 function getInitials(name: string): string {
   const clean = name
-    .replace(/^(Устаз[а]?|Классная руководительница|Модератор)\s+/i, '')
+    .replace(
+      /^(?:классная\s+руководительница|классный\s+руководитель|кл\.\s*рук\.?|модератор|устаз[а]?)\s+/i,
+      ''
+    )
+    .replace(/\s*\([^)]*\)\s*$/, '')
     .trim();
   const parts = clean.split(/\s+/).filter(Boolean);
   if (parts.length >= 2) {
@@ -439,9 +455,23 @@ const AVATAR_COLORS = [
   'bg-teal-500 text-white',
 ];
 
-function getAvatarBg(key: string, isStaff: boolean): string {
+function getAvatarBg(
+  key: string,
+  isStaff: boolean,
+  staffRole?: StaffRoleType
+): string {
   if (isStaff) {
-    return 'bg-[#1D4ED8] text-white dark:bg-sky-500 dark:text-slate-950';
+    const resolvedRole = staffRole || getStaffProfileMeta(key).role;
+    if (resolvedRole === 'classLead') {
+      return 'bg-amber-500 text-[#0E2954] dark:bg-amber-400 dark:text-[#0E2954]';
+    }
+    if (resolvedRole === 'moderator') {
+      return 'bg-indigo-600 text-white dark:bg-indigo-400 dark:text-slate-950';
+    }
+    if (resolvedRole === 'ustaz_m') {
+      return 'bg-[#1D4ED8] text-white dark:bg-sky-500 dark:text-slate-950';
+    }
+    return 'bg-teal-600 text-white dark:bg-teal-400 dark:text-slate-950';
   }
   let hash = 0;
   for (let i = 0; i < key.length; i++) {
@@ -450,9 +480,23 @@ function getAvatarBg(key: string, isStaff: boolean): string {
   return AVATAR_COLORS[Math.abs(hash) % AVATAR_COLORS.length];
 }
 
-function getSenderNameColor(key: string, isStaff: boolean): string {
+function getSenderNameColor(
+  key: string,
+  isStaff: boolean,
+  staffRole?: StaffRoleType
+): string {
   if (isStaff) {
-    return 'text-[#1D4ED8] dark:text-sky-300';
+    const resolvedRole = staffRole || getStaffProfileMeta(key).role;
+    if (resolvedRole === 'classLead') {
+      return 'text-amber-700 dark:text-amber-300';
+    }
+    if (resolvedRole === 'moderator') {
+      return 'text-indigo-700 dark:text-indigo-300';
+    }
+    if (resolvedRole === 'ustaz_m') {
+      return 'text-[#1D4ED8] dark:text-sky-300';
+    }
+    return 'text-teal-700 dark:text-teal-300';
   }
   const palette = [
     'text-sky-700 dark:text-sky-300',
@@ -470,12 +514,333 @@ function getSenderNameColor(key: string, isStaff: boolean): string {
 }
 
 function getStaffRoleLabel(displayName: string): string {
-  const lower = displayName.toLowerCase();
-  if (lower.startsWith('классная руководительница')) return 'классный рук.';
-  if (lower.startsWith('модератор')) return 'модератор';
-  if (lower.startsWith('устаз ')) return 'устаз';
-  return 'устаза';
+  return getStaffProfileMeta(displayName).roleLabel;
 }
+
+function getRedundantFreeStaffBadge(displayName: string): string | null {
+  const meta = getStaffProfileMeta(displayName);
+  const shortLower = meta.shortDisplayName.toLowerCase();
+  if (
+    shortLower.startsWith('кл. рук.') ||
+    shortLower.startsWith('модератор') ||
+    shortLower.startsWith('устаз ') ||
+    shortLower.startsWith('устаза ')
+  ) {
+    return null;
+  }
+  return meta.roleShortLabel;
+}
+
+function sanitizeSafeHttpUrl(raw: string): string | null {
+  const trimmed = raw.trim();
+  if (!trimmed) return null;
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.protocol === 'https:' || parsed.protocol === 'http:') {
+      return parsed.toString();
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+
+type ParsedRichCard =
+  | {
+      kind: 'poll';
+      question: string;
+      options: string[];
+    }
+  | {
+      kind: 'checklist';
+      title: string;
+      items: string[];
+    }
+  | {
+      kind: 'homework';
+      subject: string;
+      task: string;
+      deadline: string;
+    }
+  | {
+      kind: 'reminder';
+      timeLabel: string;
+      note: string;
+    }
+  | {
+      kind: 'link';
+      title: string;
+      url: string;
+      hostname: string;
+    }
+  | {
+      kind: 'subject';
+      subject: string;
+      body: string;
+    }
+  | {
+      kind: 'callout';
+      tone: 'important' | 'question' | 'idea' | 'pin' | 'quote';
+      label: string;
+      body: string;
+    }
+  | {
+      kind: 'spoiler';
+      caption: string;
+      secret: string;
+    }
+  | {
+      kind: 'sticker';
+      stickerId: string;
+    };
+
+function parseRichCard(body: string): ParsedRichCard | null {
+  const trimmed = body.trim();
+  if (!trimmed) return null;
+
+  // 0. Standalone School Sticker
+  const stickerId = parseStickerIdFromText(trimmed);
+  if (stickerId) {
+    return { kind: 'sticker', stickerId };
+  }
+
+  // 1. Poll card
+  const pollMatch = trimmed.match(/^📊\s*Опрос:\s*([^\n]+)\n([\s\S]+)$/);
+  if (pollMatch) {
+    const lines = pollMatch[2]
+      .split('\n')
+      .map((l) => l.trim())
+      .filter(Boolean);
+    const options = lines
+      .map((l) => l.replace(/^(?:[1-9]️⃣|[1-9][.)])\s*/, '').trim())
+      .filter(Boolean);
+    if (options.length >= 2 && options.length <= 6) {
+      return {
+        kind: 'poll',
+        question: pollMatch[1].trim(),
+        options,
+      };
+    }
+  }
+
+  // 2. Homework card
+  if (/^📝\s*Домашнее задание\b/i.test(trimmed)) {
+    const subjMatch = trimmed.match(/📚\s*Предмет:\s*([^\n]*)/i);
+    const taskMatch = trimmed.match(
+      /📌\s*Задание:\s*([\s\S]*?)(?=\n⏰\s*Срок:|$)/i
+    );
+    const deadlineMatch = trimmed.match(/⏰\s*Срок:\s*([^\n]*)/i);
+    const subject = (subjMatch?.[1] || '').trim();
+    const task = (taskMatch?.[1] || '').trim();
+    const deadline = (deadlineMatch?.[1] || '').trim();
+    if (subject || task || deadline) {
+      return {
+        kind: 'homework',
+        subject: subject || 'Урок',
+        task: task || 'См. подробности у устаза',
+        deadline: deadline || 'К следующему уроку',
+      };
+    }
+  }
+
+  // 3. Checklist card
+  const checkMatch = trimmed.match(/^✅\s*([^\n]+)\n([\s\S]+)$/);
+  if (checkMatch) {
+    const lines = checkMatch[2]
+      .split('\n')
+      .map((l) => l.trim())
+      .filter(Boolean);
+    const hasMarker = lines.every((l) => /^(?:▫️|☑️|☐|☑|•|-|\*)\s*/.test(l));
+    if (lines.length >= 1 && hasMarker) {
+      const items = lines
+        .map((l) => l.replace(/^(?:▫️|☑️|☐|☑|•|-|\*)\s*/, '').trim())
+        .filter(Boolean);
+      if (items.length >= 1) {
+        return {
+          kind: 'checklist',
+          title: checkMatch[1].trim() || 'Чек-лист',
+          items,
+        };
+      }
+    }
+  }
+
+  // 4. Reminder card
+  const remMatch = trimmed.match(/^⏰\s*Напоминание\s*\(([^)\n]{1,60})\):\s*([\s\S]+)$/);
+  if (remMatch) {
+    return {
+      kind: 'reminder',
+      timeLabel: remMatch[1].trim(),
+      note: remMatch[2].trim(),
+    };
+  }
+
+  // 5. Link preview card
+  const linkWithTitle = trimmed.match(/^🔗\s*([^\n]+)\n(https?:\/\/\S+)\s*$/i);
+  if (linkWithTitle) {
+    const safeUrl = sanitizeSafeHttpUrl(linkWithTitle[2]);
+    if (safeUrl) {
+      const hostname = new URL(safeUrl).hostname.replace(/^www\./, '');
+      return {
+        kind: 'link',
+        title: linkWithTitle[1].trim(),
+        url: safeUrl,
+        hostname,
+      };
+    }
+  }
+  const linkOnly = trimmed.match(/^🔗\s*(https?:\/\/\S+)\s*$/i);
+  if (linkOnly) {
+    const safeUrl = sanitizeSafeHttpUrl(linkOnly[1]);
+    if (safeUrl) {
+      const hostname = new URL(safeUrl).hostname.replace(/^www\./, '');
+      return {
+        kind: 'link',
+        title: hostname,
+        url: safeUrl,
+        hostname,
+      };
+    }
+  }
+
+  // 6. Subject badge message
+  const subjBadgeMatch = trimmed.match(/^📚\s*\[([^\]\n]{1,40})\]:\s*([\s\S]+)$/);
+  if (subjBadgeMatch) {
+    return {
+      kind: 'subject',
+      subject: subjBadgeMatch[1].trim(),
+      body: subjBadgeMatch[2].trim(),
+    };
+  }
+
+  // 7. Styled callouts & quotes
+  const calloutPatterns: Array<{
+    re: RegExp;
+    tone: 'important' | 'question' | 'idea' | 'pin' | 'quote';
+    label: string;
+  }> = [
+    { re: /^❗\s*Важно:\s*([\s\S]+)$/i, tone: 'important', label: 'Важно' },
+    { re: /^❓\s*Вопрос:\s*([\s\S]+)$/i, tone: 'question', label: 'Вопрос' },
+    { re: /^💡\s*Идея:\s*([\s\S]+)$/i, tone: 'idea', label: 'Идея' },
+    { re: /^📌\s*Напоминаю:\s*([\s\S]+)$/i, tone: 'pin', label: 'Напоминаю' },
+    { re: /^❝\s*Цитата:\s*([\s\S]+)$/i, tone: 'quote', label: 'Цитата' },
+  ];
+  for (const cp of calloutPatterns) {
+    const m = trimmed.match(cp.re);
+    if (m && m[1].trim()) {
+      return {
+        kind: 'callout',
+        tone: cp.tone,
+        label: cp.label,
+        body: m[1].trim(),
+      };
+    }
+  }
+
+  // 8. Standalone Spoiler Card
+  const spoilerCardMatch = trimmed.match(/^([^|\n]{0,80}?)\s*\|\|([^|\n]{1,400})\|\|\s*$/);
+  if (spoilerCardMatch && spoilerCardMatch[2].trim()) {
+    return {
+      kind: 'spoiler',
+      caption: spoilerCardMatch[1].replace(/:\s*$/, '').trim(),
+      secret: spoilerCardMatch[2].trim(),
+    };
+  }
+
+  // 9. Bare URL auto-card
+  if (/^https?:\/\/\S+$/i.test(trimmed)) {
+    const safeUrl = sanitizeSafeHttpUrl(trimmed);
+    if (safeUrl) {
+      const hostname = new URL(safeUrl).hostname.replace(/^www\./, '');
+      return {
+        kind: 'link',
+        title: hostname,
+        url: safeUrl,
+        hostname,
+      };
+    }
+  }
+
+  return null;
+}
+
+const SpoilerTicketCard: React.FC<{
+  caption: string;
+  secret: string;
+  query: string;
+}> = ({ caption, secret, query }) => {
+  const [revealed, setRevealed] = useState(false);
+  return (
+    <motion.button
+      type="button"
+      whileTap={{ scale: 0.97 }}
+      onClick={(e) => {
+        e.stopPropagation();
+        setRevealed((v) => !v);
+      }}
+      className={`relative w-full min-w-[210px] max-w-[330px] overflow-hidden text-left rounded-2xl border-2 p-3 transition-colors cursor-pointer ${
+        revealed
+          ? 'bg-gradient-to-br from-slate-50 to-sky-50/70 dark:from-slate-800 dark:to-slate-900 border-sky-400/70'
+          : 'bg-gradient-to-br from-[#0E2954] via-[#1E293B] to-[#0F172A] border-[#38BDF8]/50 text-white'
+      }`}
+    >
+      <div className="flex items-center justify-between gap-2 mb-1.5">
+        <span
+          className={`inline-flex items-center gap-1 text-[10px] font-black uppercase tracking-wider ${
+            revealed ? 'text-[#1D4ED8] dark:text-sky-300' : 'text-[#FFE135]'
+          }`}
+        >
+          {revealed ? (
+            <Eye className="w-3.5 h-3.5" />
+          ) : (
+            <EyeOff className="w-3.5 h-3.5" />
+          )}
+          {revealed ? 'Скрытый текст открыт' : 'Секретное сообщение'}
+        </span>
+        <span
+          className={`px-2 py-0.5 rounded-full text-[9.5px] font-bold ${
+            revealed
+              ? 'bg-sky-100 dark:bg-sky-900/60 text-sky-800 dark:text-sky-200'
+              : 'bg-white/15 text-white/90'
+          }`}
+        >
+          {revealed ? 'Скрыть' : 'Нажми'}
+        </span>
+      </div>
+      {caption && (
+        <div
+          className={`text-[11.5px] font-bold mb-1 ${
+            revealed ? 'text-[#475569] dark:text-slate-300' : 'text-sky-200'
+          }`}
+        >
+          {caption}
+        </div>
+      )}
+      <div
+        className={`relative text-[14px] font-extrabold leading-snug break-words transition-all duration-200 ${
+          revealed
+            ? 'text-[#0E2954] dark:text-white blur-0'
+            : 'text-white/25 blur-[6px] select-none'
+        }`}
+      >
+        {renderHighlightedText(secret, query)}
+      </div>
+      {!revealed && (
+        <motion.span
+          aria-hidden="true"
+          animate={{ x: ['-120%', '140%'] }}
+          transition={{ duration: 2.3, repeat: Infinity, ease: 'easeInOut' }}
+          className="pointer-events-none absolute inset-y-0 w-1/3 bg-gradient-to-r from-transparent via-white/15 to-transparent"
+        />
+      )}
+    </motion.button>
+  );
+};
+
+const RICH_POLL_VOTES_KEY = 'atfal_chat_poll_votes_v1';
+const RICH_CHECKLIST_STATE_KEY = 'atfal_chat_checklist_done_v1';
+const RICH_HW_DONE_KEY = 'atfal_chat_hw_done_v1';
+const RICH_REMINDER_DONE_KEY = 'atfal_chat_reminder_done_v1';
 
 function parseReplyQuotedText(raw: string): {
   quoteAuthor?: string;
@@ -498,9 +863,16 @@ const SpoilerSpan: React.FC<{ children: React.ReactNode }> = ({
 }) => {
   const [revealed, setRevealed] = useState(false);
   return (
-    <span
+    <motion.span
       role="button"
       tabIndex={0}
+      whileTap={{ scale: 0.94 }}
+      animate={
+        revealed
+          ? { scale: [0.95, 1.04, 1], filter: 'blur(0px)' }
+          : { scale: 1 }
+      }
+      transition={{ duration: 0.24, ease: 'easeOut' }}
       onClick={(e) => {
         e.stopPropagation();
         setRevealed((v) => !v);
@@ -517,16 +889,129 @@ const SpoilerSpan: React.FC<{ children: React.ReactNode }> = ({
           ? 'Скрытый текст (нажмите, чтобы снова скрыть)'
           : 'Скрытый текст — нажмите, чтобы открыть'
       }
-      className={`inline-block rounded-md px-1.5 py-0.5 mx-0.5 transition-all cursor-pointer select-none ${
+      className={`relative overflow-hidden inline-block rounded-md px-1.5 py-0.5 mx-0.5 transition-colors cursor-pointer select-none ${
         revealed
           ? 'bg-[#0E2954]/10 dark:bg-white/15 text-inherit'
-          : 'bg-[#0E2954] dark:bg-slate-600 text-transparent blur-[3.5px] hover:opacity-85'
+          : 'bg-[#0E2954] dark:bg-slate-600 text-transparent blur-[3.5px] hover:opacity-90'
       }`}
     >
       {children}
-    </span>
+      {!revealed && (
+        <motion.span
+          aria-hidden="true"
+          animate={{ x: ['-120%', '140%'] }}
+          transition={{ duration: 2.2, repeat: Infinity, ease: 'easeInOut' }}
+          className="pointer-events-none absolute inset-y-0 w-1/2 bg-gradient-to-r from-transparent via-white/35 to-transparent"
+        />
+      )}
+    </motion.span>
   );
 };
+
+interface ReactionBurstItem {
+  id: number;
+  msgId: string;
+  emoji: string;
+}
+
+const SEND_BURST_VECTORS = [
+  { x: -46, y: -42, color: '#FFD43B', size: 7, delay: 0 },
+  { x: -24, y: -62, color: '#38BDF8', size: 6, delay: 0.03 },
+  { x: 0, y: -70, color: '#F59E0B', size: 8, delay: 0.01 },
+  { x: 24, y: -58, color: '#1D4ED8', size: 6, delay: 0.04 },
+  { x: 42, y: -38, color: '#34D399', size: 7, delay: 0.02 },
+  { x: -34, y: -18, color: '#FB7185', size: 5, delay: 0.05 },
+  { x: 30, y: -16, color: '#A78BFA', size: 6, delay: 0.03 },
+  { x: -6, y: -48, color: '#FDE047', size: 5, delay: 0.06 },
+];
+
+const REACTION_BURST_VECTORS = [
+  { x: -32, y: -54, rotate: -18, scale: 1.05, delay: 0 },
+  { x: -12, y: -72, rotate: 10, scale: 1.25, delay: 0.04 },
+  { x: 10, y: -66, rotate: -10, scale: 1.15, delay: 0.02 },
+  { x: 30, y: -48, rotate: 20, scale: 0.95, delay: 0.06 },
+  { x: 0, y: -90, rotate: 4, scale: 1.35, delay: 0.08 },
+];
+
+const AMBIENT_SPARKLES = [
+  { left: '12%', top: '16%', size: 7, delay: 0, dur: 4.4 },
+  { left: '84%', top: '14%', size: 6, delay: 1.1, dur: 5.1 },
+  { left: '22%', top: '68%', size: 5, delay: 0.6, dur: 4.8 },
+  { left: '76%', top: '62%', size: 8, delay: 1.8, dur: 5.6 },
+  { left: '52%', top: '28%', size: 5, delay: 2.3, dur: 4.2 },
+  { left: '90%', top: '82%', size: 6, delay: 0.9, dur: 5.3 },
+];
+
+const SendCelebrationBurst: React.FC<{ burstKey: number }> = ({ burstKey }) => {
+  if (burstKey <= 0) return null;
+  return (
+    <div
+      key={burstKey}
+      aria-hidden="true"
+      className="pointer-events-none absolute right-5 bottom-5 z-50"
+    >
+      {SEND_BURST_VECTORS.map((p, idx) => (
+        <motion.span
+          key={idx}
+          initial={{ x: 0, y: 0, scale: 0.3, opacity: 1, rotate: 0 }}
+          animate={{
+            x: p.x,
+            y: p.y,
+            scale: [0.4, 1.35, 0],
+            opacity: [1, 1, 0],
+            rotate: idx % 2 === 0 ? 140 : -140,
+          }}
+          transition={{
+            duration: 0.62,
+            delay: p.delay,
+            ease: [0.16, 1, 0.3, 1],
+          }}
+          style={{
+            width: p.size,
+            height: p.size,
+            backgroundColor: p.color,
+            borderRadius: idx % 3 === 0 ? '2px' : '9999px',
+          }}
+          className="absolute left-0 top-0 block shadow-xs"
+        />
+      ))}
+    </div>
+  );
+};
+
+const FloatingReactionBurst: React.FC<{
+  burst: ReactionBurstItem;
+  alignRight: boolean;
+}> = ({ burst, alignRight }) => (
+  <div
+    aria-hidden="true"
+    className={`pointer-events-none absolute bottom-2 z-50 ${
+      alignRight ? 'right-6' : 'left-6'
+    }`}
+  >
+    {REACTION_BURST_VECTORS.map((v, idx) => (
+      <motion.span
+        key={`${burst.id}-${idx}`}
+        initial={{ x: 0, y: 0, opacity: 1, scale: 0.4, rotate: 0 }}
+        animate={{
+          x: v.x,
+          y: v.y,
+          opacity: [0, 1, 1, 0],
+          scale: [0.4, v.scale, v.scale * 0.85, 0.4],
+          rotate: v.rotate,
+        }}
+        transition={{
+          duration: 0.82,
+          delay: v.delay,
+          ease: [0.22, 1, 0.36, 1],
+        }}
+        className="absolute text-lg leading-none select-none drop-shadow-sm"
+      >
+        {burst.emoji}
+      </motion.span>
+    ))}
+  </div>
+);
 
 function highlightQuerySegment(segment: string, query: string): React.ReactNode {
   const q = query.trim();
@@ -716,15 +1201,52 @@ const ChatViewInner: React.FC<ChatViewProps> = ({
   borderStyle = 'poster',
   enableSound = true,
   onToggleSound,
+  chatSettings,
   onCloseChat,
   onOpenChatChange,
   onNavigateTab,
 }) => {
+  const cs = useMemo(
+    () => ({ ...DEFAULT_CHAT_SETTINGS, ...(chatSettings || {}) }),
+    [chatSettings]
+  );
   const prefersReduced = useReducedMotion();
   const shouldAnimate =
-    enableAnimations && animationIntensity !== 'off' && !prefersReduced;
-  const isPlayful = shouldAnimate && animationIntensity === 'playful';
+    enableAnimations &&
+    animationIntensity !== 'off' &&
+    cs.animationLevel !== 'off' &&
+    !prefersReduced;
+  const isPlayful =
+    shouldAnimate &&
+    animationIntensity === 'playful' &&
+    cs.animationLevel === 'max';
   const accentHex = theme.frameOuterHex || frameColorHex || '#FFD43B';
+
+  const chatFontSizeCls =
+    cs.fontSize === 'sm'
+      ? 'text-[12.5px]'
+      : cs.fontSize === 'lg'
+        ? 'text-[15.5px]'
+        : cs.fontSize === 'xl'
+          ? 'text-[17px]'
+          : 'text-[14px]';
+
+  const chatWallpaperCls =
+    cs.wallpaper === 'dots'
+      ? 'bg-[#F0F7FD] dark:bg-[#0D1A2E] bg-[radial-gradient(#93C5FD_1.2px,transparent_1.2px)] [background-size:18px_18px]'
+      : cs.wallpaper === 'grid'
+        ? 'bg-[#FFFDF5] dark:bg-[#0D1829] bg-[linear-gradient(to_right,#BFDBFE_1px,transparent_1px),linear-gradient(to_bottom,#BFDBFE_1px,transparent_1px)] [background-size:24px_24px]'
+        : cs.wallpaper === 'warm'
+          ? 'bg-gradient-to-br from-[#FEF3C7]/75 via-[#FFFDF5] to-[#FFEDD5]/70 dark:from-[#1E1A12] dark:to-[#111827]'
+          : cs.wallpaper === 'mint'
+            ? 'bg-gradient-to-br from-[#DCFCE7]/75 via-[#F0FDF4] to-[#E0F2FE]/70 dark:from-[#0C221B] dark:to-[#0F172A]'
+            : cs.wallpaper === 'lavender'
+              ? 'bg-gradient-to-br from-[#EDE9FE]/75 via-[#FAF5FF] to-[#E0F2FE]/70 dark:from-[#1A162D] dark:to-[#0F172A]'
+              : cs.wallpaper === 'midnight'
+                ? 'bg-gradient-to-br from-[#0B1528] via-[#13223D] to-[#1E3A5F]'
+                : cs.wallpaper === 'plain'
+                  ? 'bg-white dark:bg-slate-900'
+                  : '';
 
   const [authReady, setAuthReady] = useState(false);
   const [currentUid, setCurrentUid] = useState<string | null>(null);
@@ -835,16 +1357,19 @@ const ChatViewInner: React.FC<ChatViewProps> = ({
   const [showInfoDrawer, setShowInfoDrawer] = useState(false);
   const [infoDrawerTab, setInfoDrawerTab] = useState<InfoDrawerTab>('info');
 
-  // Message streams & Read Cursors
+  // Message streams
   const [generalMessages, setGeneralMessages] = useState<GeneralMessageItem[]>(
     []
   );
   const [broadcasts, setBroadcasts] = useState<BroadcastMessageItem[]>([]);
   const [directMessages, setDirectMessages] = useState<DirectMessageItem[]>([]);
-  const [readCursors, setReadCursors] = useState<ReadCursorItem[]>([]);
   const [studentThreads, setStudentThreads] = useState<StudentThreadSummary[]>(
     []
   );
+  const [studentDirectThreads, setStudentDirectThreads] = useState<
+    StudentThreadSummary[]
+  >([]);
+  const [activeDmThreadId, setActiveDmThreadId] = useState<string | null>(null);
   const [loggedInStudentAccountIds, setLoggedInStudentAccountIds] = useState<
     string[]
   >([]);
@@ -899,10 +1424,18 @@ const ChatViewInner: React.FC<ChatViewProps> = ({
   const suppressAutoSeenChannelRef = useRef<string | null>(null);
 
   const [showEmojiPicker, setShowEmojiPicker] = useState(false);
-  const [emojiPickerTab, setEmojiPickerTab] = useState<'emoji' | 'phrases'>(
-    'emoji'
-  );
+  const [emojiPickerTab, setEmojiPickerTab] = useState<
+    'emoji' | 'stickers' | 'phrases'
+  >('emoji');
   const [showAttachMenu, setShowAttachMenu] = useState(false);
+  const [activeProfileCard, setActiveProfileCard] =
+    useState<ProfileCardData | null>(null);
+  const [evaporationBursts, setEvaporationBursts] = useState<
+    EvaporationBurst[]
+  >([]);
+  const [evaporatingMsgIds, setEvaporatingMsgIds] = useState<Set<string>>(
+    () => new Set()
+  );
   const [attachPanelView, setAttachPanelView] = useState<
     | 'grid'
     | 'poll'
@@ -913,6 +1446,7 @@ const ChatViewInner: React.FC<ChatViewProps> = ({
     | 'schedule'
     | 'subject'
     | 'quote'
+    | 'hw'
   >('grid');
   const [pollQuestion, setPollQuestion] = useState('');
   const [pollOptions, setPollOptions] = useState<string[]>(['', '']);
@@ -925,6 +1459,27 @@ const ChatViewInner: React.FC<ChatViewProps> = ({
   const [spoilerSecret, setSpoilerSecret] = useState('');
   const [reminderNote, setReminderNote] = useState('');
   const [reminderTimeLabel, setReminderTimeLabel] = useState('Сегодня в 18:00');
+  const [hwSubject, setHwSubject] = useState('Математика');
+  const [hwTask, setHwTask] = useState('');
+  const [hwDeadline, setHwDeadline] = useState('На следующий урок');
+  const [selectedQuickSubject, setSelectedQuickSubject] = useState('Математика');
+  const [subjectQuickText, setSubjectQuickText] = useState('');
+  const [selectedCalloutKind, setSelectedCalloutKind] = useState<
+    '❗ Важно: ' | '❓ Вопрос: ' | '💡 Идея: ' | '📌 Напоминаю: ' | '❝ Цитата: '
+  >('❗ Важно: ');
+  const [calloutQuickText, setCalloutQuickText] = useState('');
+  const [pollVotesByMsg, setPollVotesByMsg] = useState<Record<string, number>>(() =>
+    readStorageJson<Record<string, number>>(RICH_POLL_VOTES_KEY, {})
+  );
+  const [checklistDoneByMsg, setChecklistDoneByMsg] = useState<
+    Record<string, number[]>
+  >(() => readStorageJson<Record<string, number[]>>(RICH_CHECKLIST_STATE_KEY, {}));
+  const [hwDoneByMsg, setHwDoneByMsg] = useState<Record<string, boolean>>(() =>
+    readStorageJson<Record<string, boolean>>(RICH_HW_DONE_KEY, {})
+  );
+  const [reminderDoneByMsg, setReminderDoneByMsg] = useState<
+    Record<string, boolean>
+  >(() => readStorageJson<Record<string, boolean>>(RICH_REMINDER_DONE_KEY, {}));
   const [chatSubjects, setChatSubjects] = useState<string[]>([
     'Математика',
     'Арабский язык',
@@ -947,8 +1502,6 @@ const ChatViewInner: React.FC<ChatViewProps> = ({
   const [editingTarget, setEditingTarget] = useState<EditingTarget | null>(
     null
   );
-  const [readersModalTarget, setReadersModalTarget] =
-    useState<ReadersModalTarget | null>(null);
   const [lightboxImageUrl, setLightboxImageUrl] = useState<string | null>(null);
   const [pendingImage, setPendingImage] = useState<ImageAttachment | null>(null);
   const [isProcessingImage, setIsProcessingImage] = useState(false);
@@ -957,6 +1510,9 @@ const ChatViewInner: React.FC<ChatViewProps> = ({
 
   const [copiedMsgId, setCopiedMsgId] = useState<string | null>(null);
   const [activeTouchMsgId, setActiveTouchMsgId] = useState<string | null>(null);
+  const [sendBurstKey, setSendBurstKey] = useState(0);
+  const [reactionBursts, setReactionBursts] = useState<ReactionBurstItem[]>([]);
+  const burstSeqRef = useRef(0);
   const [isSending, setIsSending] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
   const [isRecording, setIsRecording] = useState(false);
@@ -976,7 +1532,6 @@ const ChatViewInner: React.FC<ChatViewProps> = ({
   const recordStartMsRef = useRef<number>(0);
   const discardRecordingRef = useRef<boolean>(false);
   const sendAfterStopRef = useRef<boolean>(false);
-  const lastReadSyncRef = useRef<string>('');
 
   // Feed scroll tracking & element refs for jump-to-message
   const feedScrollRef = useRef<HTMLDivElement | null>(null);
@@ -988,15 +1543,26 @@ const ChatViewInner: React.FC<ChatViewProps> = ({
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
   const consoleLinks = useMemo(() => getFirebaseConsoleLinks(), []);
 
-  // Channel storage key for drafts & local pins
+  // Channel storage key for drafts & local pins (isolated per student + staff pair)
   const channelStorageKey = useMemo(() => {
     if (activeChannelTab === 'general') return 'general';
     if (activeChannelTab === 'broadcast') return 'broadcast';
-    const dmId = ustazProfile
-      ? selectedThreadAccountId || 'none'
-      : studentSession?.accountId || 'guest';
-    return `direct_${dmId}`;
-  }, [activeChannelTab, ustazProfile, selectedThreadAccountId, studentSession]);
+    if (ustazProfile) {
+      return `direct_${selectedThreadAccountId || 'none'}__${normalizeStaffBaseName(
+        ustazProfile.displayName
+      )}`;
+    }
+    const staffKey = normalizeStaffBaseName(
+      selectedUstazRecipient || DEFAULT_USTAZ_NAME
+    );
+    return `direct_${studentSession?.accountId || 'guest'}__${staffKey}`;
+  }, [
+    activeChannelTab,
+    ustazProfile,
+    selectedThreadAccountId,
+    studentSession,
+    selectedUstazRecipient,
+  ]);
 
   const draftText = draftsByChannel[channelStorageKey] || '';
   const setDraftText = useCallback(
@@ -1019,10 +1585,6 @@ const ChatViewInner: React.FC<ChatViewProps> = ({
       if (e.key !== 'Escape') return;
       if (lightboxImageUrl) {
         setLightboxImageUrl(null);
-        return;
-      }
-      if (readersModalTarget) {
-        setReadersModalTarget(null);
         return;
       }
       if (authModalMode !== 'closed') {
@@ -1063,7 +1625,6 @@ const ChatViewInner: React.FC<ChatViewProps> = ({
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [
     lightboxImageUrl,
-    readersModalTarget,
     authModalMode,
     activeTouchMsgId,
     showAttachMenu,
@@ -1274,16 +1835,20 @@ const ChatViewInner: React.FC<ChatViewProps> = ({
     };
   }, [authReady, handleSubscribeError]);
 
-  // Subscribe to all student threads + logged-in student accounts if logged in as Ustaz
+  // Subscribe to ONLY THIS staff member's private threads + logged-in student accounts
   useEffect(() => {
     if (!authReady || !ustazProfile) {
       setStudentThreads([]);
       setLoggedInStudentAccountIds([]);
       return;
     }
-    const unsubThreads = subscribeAllStudentThreads((threads) => {
-      setStudentThreads(threads);
-    }, handleSubscribeError);
+    const unsubThreads = subscribeStaffDirectThreads(
+      ustazProfile.displayName,
+      (threads) => {
+        setStudentThreads(threads);
+      },
+      handleSubscribeError
+    );
     const unsubLoggedStudents = subscribeLoggedInStudentAccountIds(
       (accountIds) => {
         setLoggedInStudentAccountIds(accountIds);
@@ -1295,6 +1860,24 @@ const ChatViewInner: React.FC<ChatViewProps> = ({
       unsubLoggedStudents();
     };
   }, [authReady, ustazProfile, handleSubscribeError]);
+
+  // Subscribe to logged-in student's own private threads (one per staff member)
+  useEffect(() => {
+    if (!authReady || ustazProfile || !studentSession) {
+      setStudentDirectThreads([]);
+      return;
+    }
+    const unsubStudentThreads = subscribeStudentDirectThreads(
+      studentSession.accountId,
+      (threads) => {
+        setStudentDirectThreads(threads);
+      },
+      handleSubscribeError
+    );
+    return () => {
+      unsubStudentThreads();
+    };
+  }, [authReady, ustazProfile, studentSession, handleSubscribeError]);
 
   const activeStudentAccountSet = useMemo(() => {
     const allowed = new Set<string>(loggedInStudentAccountIds);
@@ -1334,92 +1917,86 @@ const ChatViewInner: React.FC<ChatViewProps> = ({
       ? studentSession.accountId
       : null;
 
+  const activeDmStaffName = ustazProfile
+    ? ustazProfile.displayName
+    : selectedUstazRecipient || DEFAULT_USTAZ_NAME;
+
+  // Compute deterministic per-(student, staff) direct thread ID
   useEffect(() => {
-    if (!authReady || !activeDmAccountId) {
+    let cancelled = false;
+    if (!activeDmAccountId || !activeDmStaffName) {
+      setActiveDmThreadId(null);
+      return;
+    }
+    computeDirectThreadId(activeDmAccountId, activeDmStaffName)
+      .then((tid) => {
+        if (!cancelled) setActiveDmThreadId(tid);
+      })
+      .catch(() => {
+        if (!cancelled) setActiveDmThreadId(null);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [activeDmAccountId, activeDmStaffName]);
+
+  const activeDmThreadExists = useMemo(() => {
+    if (!activeDmThreadId) return false;
+    if (ustazProfile) {
+      return studentThreads.some((t) => t.threadId === activeDmThreadId);
+    }
+    if (studentSession) {
+      return studentDirectThreads.some((t) => t.threadId === activeDmThreadId);
+    }
+    return false;
+  }, [
+    activeDmThreadId,
+    ustazProfile,
+    studentThreads,
+    studentSession,
+    studentDirectThreads,
+  ]);
+
+  useEffect(() => {
+    if (!authReady || !activeDmThreadId || !activeDmThreadExists) {
       setDirectMessages([]);
       return;
     }
     const unsub = subscribeStudentThreadMessages(
-      activeDmAccountId,
+      activeDmThreadId,
       setDirectMessages,
       handleSubscribeError
     );
     return () => unsub();
-  }, [authReady, activeDmAccountId, handleSubscribeError]);
+  }, [authReady, activeDmThreadId, activeDmThreadExists, handleSubscribeError]);
 
-  // Subscribe to Read Cursors for the currently open chat
+  // Mark DM thread read when opened by recipient
   useEffect(() => {
-    if (!authReady || !hasSelectedChat) {
-      setReadCursors([]);
+    if (!authReady || !hasSelectedChat || activeChannelTab !== 'direct' || !activeDmThreadId) {
       return;
     }
-    if (activeChannelTab === 'general' || activeChannelTab === 'broadcast') {
-      const unsub = subscribeChannelReadCursors(
-        activeChannelTab,
-        setReadCursors,
-        handleSubscribeError
+    if (ustazProfile) {
+      const th = studentThreads.find((t) => t.threadId === activeDmThreadId);
+      if (th?.unreadForUstaz) {
+        void markThreadRead(activeDmThreadId, 'ustaz');
+      }
+    } else if (studentSession) {
+      const th = studentDirectThreads.find(
+        (t) => t.threadId === activeDmThreadId
       );
-      return () => unsub();
+      if (th?.unreadForStudent) {
+        void markThreadRead(activeDmThreadId, 'student');
+      }
     }
-    if (activeChannelTab === 'direct' && activeDmAccountId) {
-      const unsub = subscribeDirectReadCursors(
-        activeDmAccountId,
-        setReadCursors,
-        handleSubscribeError
-      );
-      return () => unsub();
-    }
-    setReadCursors([]);
   }, [
     authReady,
     hasSelectedChat,
     activeChannelTab,
-    activeDmAccountId,
-    handleSubscribeError,
-  ]);
-
-  // Mark DM thread read + update participant Read Cursor when viewing messages
-  const myReaderInfo = useMemo(() => {
-    if (ustazProfile) {
-      return {
-        readerKey: `ustaz_${ustazProfile.uid}`,
-        readerRole: 'ustaz' as const,
-        readerName: ustazProfile.displayName,
-      };
-    }
-    if (studentSession) {
-      return {
-        readerKey: studentSession.accountId,
-        readerRole: 'student' as const,
-        readerName: studentSession.studentName,
-      };
-    }
-    return null;
-  }, [ustazProfile, studentSession]);
-
-  useEffect(() => {
-    if (!authReady || activeChannelTab !== 'direct' || !activeDmAccountId) {
-      return;
-    }
-    if (ustazProfile) {
-      const th = studentThreads.find((t) => t.studentUid === activeDmAccountId);
-      if (th?.unreadForUstaz) {
-        markThreadRead(activeDmAccountId, 'ustaz');
-      }
-    } else if (studentSession && directMessages.length > 0) {
-      const last = directMessages[directMessages.length - 1];
-      if (last?.senderRole === 'ustaz') {
-        markThreadRead(activeDmAccountId, 'student');
-      }
-    }
-  }, [
-    authReady,
-    activeChannelTab,
-    activeDmAccountId,
+    activeDmThreadId,
     ustazProfile,
     studentThreads,
     studentSession,
-    directMessages,
+    studentDirectThreads,
   ]);
 
   const currentStreamLatestMs = useMemo(() => {
@@ -1431,59 +2008,6 @@ const ChatViewInner: React.FC<ChatViewProps> = ({
           : broadcasts;
     return list.length > 0 ? list[list.length - 1].createdAtMs : 0;
   }, [activeChannelTab, generalMessages, directMessages, broadcasts]);
-
-  const myExistingReadAtMs = useMemo(() => {
-    if (!myReaderInfo) return 0;
-    const match = readCursors.find(
-      (c) => c.readerKey === myReaderInfo.readerKey
-    );
-    return match ? match.lastReadAtMs : 0;
-  }, [readCursors, myReaderInfo]);
-
-  useEffect(() => {
-    if (
-      !authReady ||
-      !myReaderInfo ||
-      !hasSelectedChat ||
-      currentStreamLatestMs === 0
-    ) {
-      return;
-    }
-    if (activeChannelTab === 'direct' && !activeDmAccountId) {
-      return;
-    }
-    if (myExistingReadAtMs >= currentStreamLatestMs) {
-      return;
-    }
-    const syncToken = `${channelStorageKey}:${myReaderInfo.readerKey}:${currentStreamLatestMs}:${myExistingReadAtMs}`;
-    if (lastReadSyncRef.current === syncToken) {
-      return;
-    }
-    const timer = window.setTimeout(() => {
-      lastReadSyncRef.current = syncToken;
-      const writePromise =
-        activeChannelTab === 'general' || activeChannelTab === 'broadcast'
-          ? upsertChannelReadCursor(activeChannelTab, myReaderInfo)
-          : activeChannelTab === 'direct' && activeDmAccountId
-            ? upsertDirectReadCursor(activeDmAccountId, myReaderInfo)
-            : Promise.resolve();
-      writePromise.catch(() => {
-        if (lastReadSyncRef.current === syncToken) {
-          lastReadSyncRef.current = '';
-        }
-      });
-    }, 120);
-    return () => window.clearTimeout(timer);
-  }, [
-    authReady,
-    myReaderInfo,
-    hasSelectedChat,
-    activeChannelTab,
-    activeDmAccountId,
-    currentStreamLatestMs,
-    myExistingReadAtMs,
-    channelStorageKey,
-  ]);
 
   const updateChannelLastSeen = useCallback(
     (channelKey: string, seenAtMs: number) => {
@@ -1890,10 +2414,10 @@ const ChatViewInner: React.FC<ChatViewProps> = ({
               editingTarget.hasMedia
             );
           } else if (activeChannelTab === 'direct') {
-            const targetUid = editingTarget.studentUid || activeDmAccountId;
-            if (!targetUid) return;
+            const targetThreadId = editingTarget.threadId || activeDmThreadId;
+            if (!targetThreadId) return;
             await editDirectMessage(
-              targetUid,
+              targetThreadId,
               editingTarget.id,
               cleanEdit,
               editingTarget.hasMedia
@@ -2003,6 +2527,7 @@ const ChatViewInner: React.FC<ChatViewProps> = ({
         if (enableSound) {
           playSoftChatTone('send');
         }
+        setSendBurstKey((k) => k + 1);
         setDraftText('');
         setPendingVoice(null);
         setPendingImage(null);
@@ -2026,7 +2551,7 @@ const ChatViewInner: React.FC<ChatViewProps> = ({
     [
       isLoggedIn,
       editingTarget,
-      activeDmAccountId,
+      activeDmThreadId,
       formatOutboundText,
       activeChannelTab,
       ustazProfile,
@@ -2109,16 +2634,28 @@ const ChatViewInner: React.FC<ChatViewProps> = ({
     }
 
     try {
-      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      let stream: MediaStream;
+      try {
+        stream = await navigator.mediaDevices.getUserMedia({
+          audio: AUDIO_RECORDING_CONSTRAINTS,
+        });
+      } catch {
+        stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      }
       mediaStreamRef.current = stream;
       setActiveVoiceStream(stream);
 
       const mimeType = pickSupportedAudioMimeType();
       const options: MediaRecorderOptions = {
-        audioBitsPerSecond: 16000,
+        audioBitsPerSecond: 24000,
         ...(mimeType ? { mimeType } : {}),
       };
-      const recorder = new MediaRecorder(stream, options);
+      let recorder: MediaRecorder;
+      try {
+        recorder = new MediaRecorder(stream, options);
+      } catch {
+        recorder = new MediaRecorder(stream);
+      }
       mediaRecorderRef.current = recorder;
       audioChunksRef.current = [];
       discardRecordingRef.current = false;
@@ -2151,7 +2688,7 @@ const ChatViewInner: React.FC<ChatViewProps> = ({
           const dataUrl = await blobToDataUrl(blob);
           if (dataUrl.length > MAX_AUDIO_DATA_URL_LENGTH) {
             setVoiceError(
-              'Запись получилась слишком длинной. Попробуйте записать чуть короче (до 45–60 сек).'
+              'Запись получилась слишком длинной. Попробуйте записать чуть короче (до 2–3 минут).'
             );
             return;
           }
@@ -2177,7 +2714,7 @@ const ChatViewInner: React.FC<ChatViewProps> = ({
       setRecordingSeconds(0);
       setIsRecording(true);
       setPendingVoice(null);
-      recorder.start(250);
+      recorder.start(1000);
 
       recordTimerRef.current = window.setInterval(() => {
         const secs = Math.floor((Date.now() - recordStartMsRef.current) / 1000);
@@ -2273,7 +2810,7 @@ const ChatViewInner: React.FC<ChatViewProps> = ({
     senderName: string,
     rawText: string,
     hasMedia: boolean,
-    studentUid?: string
+    threadId?: string
   ) => {
     if (!isLoggedIn) return;
     setReplyTarget(null);
@@ -2284,7 +2821,7 @@ const ChatViewInner: React.FC<ChatViewProps> = ({
       senderName,
       originalText: rawText,
       hasMedia,
-      studentUid,
+      threadId,
     });
     setDraftText(rawText);
     setActiveTouchMsgId(null);
@@ -2346,6 +2883,14 @@ const ChatViewInner: React.FC<ChatViewProps> = ({
     setActiveTouchMsgId(null);
   };
 
+  const triggerReactionBurst = useCallback((msgId: string, emoji: string) => {
+    const id = ++burstSeqRef.current;
+    setReactionBursts((prev) => [...prev.slice(-6), { id, msgId, emoji }]);
+    window.setTimeout(() => {
+      setReactionBursts((prev) => prev.filter((item) => item.id !== id));
+    }, 950);
+  }, []);
+
   const toggleReaction = (msgId: string, emoji: string) => {
     setLocalReactions((prev) => {
       const next = { ...prev };
@@ -2354,6 +2899,7 @@ const ChatViewInner: React.FC<ChatViewProps> = ({
       } else {
         next[msgId] = emoji;
         if (enableSound) playSoftChatTone('bookmark');
+        if (shouldAnimate) triggerReactionBurst(msgId, emoji);
       }
       writeStorageJson(REACTIONS_STORAGE_KEY, next);
       return next;
@@ -2370,7 +2916,7 @@ const ChatViewInner: React.FC<ChatViewProps> = ({
     window.requestAnimationFrame(() => textareaRef.current?.focus());
   };
 
-  // Show ONLY students who have logged into an account OR already have an active DM thread
+  // Show ONLY students who have logged into an account OR already messaged THIS specific staff member
   const combinedUstazStudentList = useMemo(() => {
     const threadByAccount = new Map(
       studentThreads.map((t) => [t.studentUid, t])
@@ -2381,8 +2927,13 @@ const ChatViewInner: React.FC<ChatViewProps> = ({
       const existing = threadByAccount.get(stu.id);
       return (
         existing || {
+          threadId: '',
           studentUid: stu.id,
           studentName: stu.name,
+          ustazName: ustazProfile?.displayName || DEFAULT_USTAZ_NAME,
+          recipientStaffKey: normalizeStaffBaseName(
+            ustazProfile?.displayName || DEFAULT_USTAZ_NAME
+          ),
           lastMessagePreview: '',
           lastSenderRole: 'student',
           unreadForUstaz: false,
@@ -2392,8 +2943,10 @@ const ChatViewInner: React.FC<ChatViewProps> = ({
       );
     });
     items.sort((a, b) => {
-      if (a.unreadForUstaz !== b.unreadForUstaz) {
-        return a.unreadForUstaz ? -1 : 1;
+      const aUnread = a.unreadForUstaz || Boolean(manualUnreadDm[a.studentUid]);
+      const bUnread = b.unreadForUstaz || Boolean(manualUnreadDm[b.studentUid]);
+      if (aUnread !== bUnread) {
+        return aUnread ? -1 : 1;
       }
       if (a.updatedAtMs !== b.updatedAtMs) {
         return b.updatedAtMs - a.updatedAtMs;
@@ -2403,7 +2956,21 @@ const ChatViewInner: React.FC<ChatViewProps> = ({
     const q = sidebarSearch.trim().toLowerCase();
     if (!q) return items;
     return items.filter((t) => t.studentName.toLowerCase().includes(q));
-  }, [studentThreads, activeStudentAccountSet, sidebarSearch]);
+  }, [
+    studentThreads,
+    activeStudentAccountSet,
+    sidebarSearch,
+    ustazProfile,
+    manualUnreadDm,
+  ]);
+
+  const studentThreadByStaffKey = useMemo(() => {
+    const map = new Map<string, StudentThreadSummary>();
+    for (const th of studentDirectThreads) {
+      map.set(th.recipientStaffKey, th);
+    }
+    return map;
+  }, [studentDirectThreads]);
 
   const unreadUstazTotal = useMemo(
     () =>
@@ -2456,15 +3023,8 @@ const ChatViewInner: React.FC<ChatViewProps> = ({
 
   const studentDirectUnreadCount = useMemo(() => {
     if (ustazProfile || !studentSession) return 0;
-    const key = `direct_${studentSession.accountId}`;
-    const cutoff = lastSeenByChannel[key] ?? 0;
-    const forceOwn = suppressAutoSeenChannelRef.current === key;
-    return directMessages.filter(
-      (m) =>
-        m.createdAtMs > cutoff &&
-        (forceOwn || m.senderRole === 'ustaz')
-    ).length;
-  }, [ustazProfile, studentSession, directMessages, lastSeenByChannel]);
+    return studentDirectThreads.filter((th) => th.unreadForStudent).length;
+  }, [ustazProfile, studentSession, studentDirectThreads]);
 
   const totalUnreadChatsMessages = useMemo(
     () =>
@@ -2497,32 +3057,34 @@ const ChatViewInner: React.FC<ChatViewProps> = ({
       next.general = Math.max(next.general ?? 0, latestGen);
       next.broadcast = Math.max(next.broadcast ?? 0, latestBc);
       if (studentSession) {
-        const stuKey = `direct_${studentSession.accountId}`;
-        const latestDm =
-          directMessages.length > 0
-            ? directMessages[directMessages.length - 1].createdAtMs
-            : Date.now();
-        next[stuKey] = Math.max(next[stuKey] ?? 0, latestDm);
+        for (const th of studentDirectThreads) {
+          const stuKey = `direct_${studentSession.accountId}__${th.recipientStaffKey}`;
+          next[stuKey] = Math.max(next[stuKey] ?? 0, th.updatedAtMs || Date.now());
+        }
       }
       writeStorageJson(LAST_SEEN_STORAGE_KEY, next);
       return next;
     });
     if (ustazProfile) {
       for (const th of studentThreads) {
-        if (th.unreadForUstaz) {
-          void markThreadRead(th.studentUid, 'ustaz');
+        if (th.unreadForUstaz && th.threadId) {
+          void markThreadRead(th.threadId, 'ustaz');
         }
       }
     } else if (studentSession) {
-      void markThreadRead(studentSession.accountId, 'student');
+      for (const th of studentDirectThreads) {
+        if (th.unreadForStudent && th.threadId) {
+          void markThreadRead(th.threadId, 'student');
+        }
+      }
     }
   }, [
     generalMessages,
     broadcasts,
-    directMessages,
     studentSession,
     ustazProfile,
     studentThreads,
+    studentDirectThreads,
   ]);
 
   const selectedDmStudentName = useMemo(() => {
@@ -2547,7 +3109,7 @@ const ChatViewInner: React.FC<ChatViewProps> = ({
     for (const raw of combined) {
       const clean = raw.trim();
       if (!clean || LEGACY_MISLABELED_ROSTER_ENTRIES.has(clean)) continue;
-      const base = clean.replace(/\s*\([^)]*\)\s*$/, '').toLowerCase();
+      const base = getStaffProfileMeta(clean).baseKey.toLowerCase();
       if (!seenBase.has(base)) {
         seenBase.add(base);
         result.push(clean);
@@ -2650,136 +3212,6 @@ const ChatViewInner: React.FC<ChatViewProps> = ({
     currentUid,
   ]);
 
-  const deduplicatedReadCursors = useMemo(() => {
-    const byIdentity = new Map<string, ReadCursorItem>();
-    for (const cursor of readCursors) {
-      const identityKey =
-        cursor.readerRole === 'student'
-          ? `student:${cursor.readerKey}`
-          : `ustaz:${cursor.readerName.trim().toLowerCase()}`;
-      const existing = byIdentity.get(identityKey);
-      if (!existing || cursor.lastReadAtMs > existing.lastReadAtMs) {
-        byIdentity.set(identityKey, cursor);
-      }
-    }
-    return Array.from(byIdentity.values()).sort(
-      (a, b) => b.lastReadAtMs - a.lastReadAtMs
-    );
-  }, [readCursors]);
-
-  const isSameSenderCursor = useCallback(
-    (
-      cursor: ReadCursorItem,
-      msg: {
-        senderRole: 'student' | 'ustaz';
-        senderAccountId: string;
-        senderUid: string;
-        senderName: string;
-      }
-    ) => {
-      if (msg.senderRole === 'student' && cursor.readerRole === 'student') {
-        return (
-          cursor.readerKey === msg.senderAccountId ||
-          cursor.readerName === msg.senderName
-        );
-      }
-      if (msg.senderRole === 'ustaz' && cursor.readerRole === 'ustaz') {
-        return (
-          (Boolean(msg.senderUid) &&
-            cursor.readerKey === `ustaz_${msg.senderUid}`) ||
-          cursor.readerName === msg.senderName
-        );
-      }
-      return false;
-    },
-    []
-  );
-
-  const getReadersForMessage = useCallback(
-    (msg: {
-      createdAtMs: number;
-      senderRole: 'student' | 'ustaz';
-      senderAccountId: string;
-      senderUid: string;
-      senderName: string;
-    }): ReadCursorItem[] => {
-      if (!msg.createdAtMs) return [];
-      return deduplicatedReadCursors.filter((cursor) => {
-        if (isSameSenderCursor(cursor, msg)) return false;
-        return cursor.lastReadAtMs >= msg.createdAtMs;
-      });
-    },
-    [deduplicatedReadCursors, isSameSenderCursor]
-  );
-
-  const getUnreadParticipantsForMessage = useCallback(
-    (msg: {
-      createdAtMs: number;
-      senderRole: 'student' | 'ustaz';
-      senderAccountId: string;
-      senderUid: string;
-      senderName: string;
-    }): Array<{
-      key: string;
-      name: string;
-      role: 'student' | 'ustaz';
-      lastSeenMs: number;
-    }> => {
-      if (!msg.createdAtMs) return [];
-      const result: Array<{
-        key: string;
-        name: string;
-        role: 'student' | 'ustaz';
-        lastSeenMs: number;
-      }> = [];
-      const seenStudentIds = new Set<string>();
-
-      for (const cursor of deduplicatedReadCursors) {
-        if (cursor.readerRole === 'student') {
-          seenStudentIds.add(cursor.readerKey);
-        }
-        if (isSameSenderCursor(cursor, msg)) continue;
-        if (cursor.lastReadAtMs < msg.createdAtMs) {
-          result.push({
-            key: cursor.readerKey,
-            name: cursor.readerName,
-            role: cursor.readerRole,
-            lastSeenMs: cursor.lastReadAtMs,
-          });
-        }
-      }
-
-      if (
-        ustazProfile &&
-        (activeChannelTab === 'general' || activeChannelTab === 'broadcast')
-      ) {
-        for (const accId of loggedInStudentAccountIds) {
-          if (seenStudentIds.has(accId)) continue;
-          if (msg.senderRole === 'student' && msg.senderAccountId === accId) {
-            continue;
-          }
-          const stu = CLASS_5M_STUDENT_ACCOUNTS.find((a) => a.id === accId);
-          if (!stu) continue;
-          result.push({
-            key: accId,
-            name: stu.name,
-            role: 'student',
-            lastSeenMs: 0,
-          });
-        }
-      }
-
-      return result;
-    },
-    [
-      deduplicatedReadCursors,
-      isSameSenderCursor,
-      ustazProfile,
-      activeChannelTab,
-      loggedInStudentAccountIds,
-    ]
-  );
-
   const photoFeedMessages = useMemo(
     () => activeFeedMessages.filter((m) => Boolean(m.imageDataUrl)),
     [activeFeedMessages]
@@ -2846,13 +3278,60 @@ const ChatViewInner: React.FC<ChatViewProps> = ({
     }
   };
 
-  const handleDeleteMessage = async (msgId: string, studentUid?: string) => {
-    if (activeChannelTab === 'general') {
-      await deleteGeneralMessage(msgId);
-    } else if (activeChannelTab === 'broadcast') {
-      await deleteBroadcastMessage(msgId);
-    } else if (studentUid) {
-      await deleteDirectMessage(studentUid, msgId);
+  const handleEvaporationComplete = useCallback((id: string) => {
+    setEvaporationBursts((prev) => prev.filter((b) => b.id !== id));
+  }, []);
+
+  const handleDeleteMessage = async (msgId: string, threadId?: string) => {
+    if (shouldAnimate && typeof document !== 'undefined') {
+      const el = document.querySelector(`[data-msg-id="${msgId}"]`);
+      if (el) {
+        const bubbleEl = el.querySelector('[data-msg-bubble="true"]') || el;
+        const rect = bubbleEl.getBoundingClientRect();
+        if (rect.width > 0 && rect.height > 0) {
+          const isDark = document.documentElement.classList.contains('dark');
+          const colors = isDark
+            ? ['#38BDF8', '#93C5FD', '#FFE135', '#E2E8F0', '#1E3A8A']
+            : ['#1D4ED8', '#60A5FA', '#FFE135', '#0E2954', '#E0F2FE'];
+          const burstId = `evap-${msgId}-${Date.now()}`;
+          setEvaporatingMsgIds((prev) => {
+            const next = new Set(prev);
+            next.add(msgId);
+            return next;
+          });
+          setEvaporationBursts((prev) => [
+            ...prev,
+            {
+              id: burstId,
+              rect: {
+                left: rect.left,
+                top: rect.top,
+                width: rect.width,
+                height: rect.height,
+              },
+              colors,
+            },
+          ]);
+          await new Promise((r) => window.setTimeout(r, 270));
+        }
+      }
+    }
+
+    try {
+      if (activeChannelTab === 'general') {
+        await deleteGeneralMessage(msgId);
+      } else if (activeChannelTab === 'broadcast') {
+        await deleteBroadcastMessage(msgId);
+      } else if (threadId || activeDmThreadId) {
+        await deleteDirectMessage(threadId || activeDmThreadId!, msgId);
+      }
+    } finally {
+      setEvaporatingMsgIds((prev) => {
+        if (!prev.has(msgId)) return prev;
+        const next = new Set(prev);
+        next.delete(msgId);
+        return next;
+      });
     }
   };
 
@@ -2878,6 +3357,13 @@ const ChatViewInner: React.FC<ChatViewProps> = ({
     return parts.slice(0, 2).join(' ');
   }, [selectedDmStudentName]);
 
+  const activeDmStaffMeta = useMemo(
+    () => getStaffProfileMeta(selectedUstazRecipient || DEFAULT_USTAZ_NAME),
+    [selectedUstazRecipient]
+  );
+
+  const shortDmStaffName = activeDmStaffMeta.shortDisplayName;
+
   const activeChannelTitle =
     activeChannelTab === 'general'
       ? `Общий чат`
@@ -2885,14 +3371,508 @@ const ChatViewInner: React.FC<ChatViewProps> = ({
         ? `Объявления`
         : ustazProfile
           ? shortDmStudentName || 'Диалоги'
-          : 'Личка: устаз';
+          : shortDmStaffName || 'Личка';
 
   const activeChannelSubtitle =
     activeChannelTab === 'general'
       ? `Класс ${className}`
       : activeChannelTab === 'broadcast'
         ? `Новости ${className}`
-        : 'Личный чат';
+        : ustazProfile
+          ? 'Личный чат'
+          : activeDmStaffMeta.subject
+            ? `${activeDmStaffMeta.roleLabel} · ${activeDmStaffMeta.subject}`
+            : activeDmStaffMeta.roleLabel;
+
+  const openStaffCard = useCallback(
+    (rawStaffName: string, allowDm = true) => {
+      const meta = getStaffProfileMeta(rawStaffName);
+      const canDm = allowDm && Boolean(studentSession) && !ustazProfile;
+      setActiveProfileCard({
+        kind: meta.role,
+        displayName: meta.shortDisplayName,
+        initials: getInitials(meta.rawName),
+        avatarBgClass: getAvatarBg(meta.rawName, true, meta.role),
+        className,
+        roleTitle: meta.roleLabel,
+        subject: meta.subject || undefined,
+        hasToken,
+        description:
+          meta.role === 'classLead'
+            ? `Классная руководительница ${className}: помогает с расписанием, объявлениями и связью с семьёй.`
+            : meta.role === 'moderator'
+              ? `Модератор чата ${className}: следит за порядком, безопасностью и помогает с техническими вопросами.`
+              : meta.role === 'ustaz_m'
+                ? `Устаз ${className}: проводит уроки, отвечает на вопросы и проверяет домашние задания.`
+                : `Устаза ${className}: проводит уроки, отвечает на вопросы и проверяет домашние задания.`,
+        onOpenJournal: meta.subject
+          ? () => onNavigateTab?.('gradebook')
+          : undefined,
+        onMessageClick: canDm
+          ? () => {
+              const target =
+                mergedUstazList.find(
+                  (u) => normalizeStaffBaseName(u) === meta.baseKey
+                ) || rawStaffName;
+              selectConversation('direct', undefined, target);
+              setShowInfoDrawer(false);
+            }
+          : undefined,
+        messageButtonLabel: 'Написать лично',
+      });
+    },
+    [className, studentSession, ustazProfile, mergedUstazList, hasToken, onNavigateTab]
+  );
+
+  const openStudentCard = useCallback(
+    (studentName: string, studentUid?: string) => {
+      const canDm =
+        Boolean(ustazProfile) &&
+        Boolean(studentUid) &&
+        activeStudentAccountSet.has(studentUid!);
+      setActiveProfileCard({
+        kind: 'student',
+        displayName: studentName,
+        fullName: studentName,
+        initials: getInitials(studentName),
+        avatarBgClass: getAvatarBg(studentUid || studentName, false),
+        className,
+        roleTitle: 'Ученик',
+        hasToken,
+        description: `Ученик ${className} в онлайн-школе Atfal School.`,
+        onOpenJournal: () => onNavigateTab?.('gradebook'),
+        onMessageClick:
+          canDm && studentUid
+            ? () => {
+                selectConversation('direct', studentUid);
+                setShowInfoDrawer(false);
+              }
+            : undefined,
+        messageButtonLabel: 'Написать ученику',
+      });
+    },
+    [className, ustazProfile, activeStudentAccountSet, hasToken, onNavigateTab]
+  );
+
+  const togglePollVote = useCallback((cardKey: string, optionIdx: number) => {
+    setPollVotesByMsg((prev) => {
+      const next = { ...prev };
+      if (next[cardKey] === optionIdx) {
+        delete next[cardKey];
+      } else {
+        next[cardKey] = optionIdx;
+      }
+      writeStorageJson(RICH_POLL_VOTES_KEY, next);
+      return next;
+    });
+  }, []);
+
+  const toggleChecklistItem = useCallback((cardKey: string, itemIdx: number) => {
+    setChecklistDoneByMsg((prev) => {
+      const cur = prev[cardKey] || [];
+      const exists = cur.includes(itemIdx);
+      const next = {
+        ...prev,
+        [cardKey]: exists ? cur.filter((i) => i !== itemIdx) : [...cur, itemIdx],
+      };
+      writeStorageJson(RICH_CHECKLIST_STATE_KEY, next);
+      return next;
+    });
+  }, []);
+
+  const toggleHwDone = useCallback((cardKey: string) => {
+    setHwDoneByMsg((prev) => {
+      const next = { ...prev, [cardKey]: !prev[cardKey] };
+      writeStorageJson(RICH_HW_DONE_KEY, next);
+      return next;
+    });
+  }, []);
+
+  const toggleReminderDone = useCallback((cardKey: string) => {
+    setReminderDoneByMsg((prev) => {
+      const next = { ...prev, [cardKey]: !prev[cardKey] };
+      writeStorageJson(RICH_REMINDER_DONE_KEY, next);
+      return next;
+    });
+  }, []);
+
+  const renderRichCardBlock = (
+    card: ParsedRichCard,
+    cardKey: string,
+    isMine: boolean
+  ) => {
+    if (card.kind === 'poll') {
+      const selectedIdx = pollVotesByMsg[cardKey];
+      const hasVoted = typeof selectedIdx === 'number';
+      return (
+        <div
+          className={`w-full min-w-[215px] sm:min-w-[250px] max-w-[340px] rounded-2xl p-3 border-2 ${
+            isMine
+              ? 'bg-white/90 dark:bg-slate-900/75 border-[#1D4ED8]/30 dark:border-sky-400/35'
+              : 'bg-gradient-to-br from-amber-50 via-white to-sky-50/70 dark:from-slate-800/95 dark:to-slate-900/90 border-amber-300/80 dark:border-amber-500/40'
+          }`}
+        >
+          <div className="flex items-center gap-1.5 mb-1.5">
+            <span className="w-5 h-5 rounded-lg bg-amber-400/90 text-[#0E2954] flex items-center justify-center shrink-0">
+              <BarChart3 className="w-3 h-3" />
+            </span>
+            <span className="text-[10px] font-black uppercase tracking-wider text-amber-800 dark:text-amber-300">
+              Опрос
+            </span>
+          </div>
+          <div className="text-[14px] font-extrabold text-[#0E2954] dark:text-white leading-snug mb-2.5">
+            {renderHighlightedText(card.question, inChatSearchQuery)}
+          </div>
+          <div className="space-y-1.5">
+            {card.options.map((opt, idx) => {
+              const isSelected = selectedIdx === idx;
+              const pct = hasVoted ? (isSelected ? 100 : 0) : 0;
+              return (
+                <motion.button
+                  key={`${cardKey}-opt-${idx}`}
+                  type="button"
+                  whileTap={shouldAnimate ? { scale: 0.97 } : undefined}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    togglePollVote(cardKey, idx);
+                  }}
+                  className={`relative w-full overflow-hidden text-left rounded-xl px-2.5 py-2 border transition-colors cursor-pointer ${
+                    isSelected
+                      ? 'border-[#1D4ED8] dark:border-sky-400 bg-sky-50/80 dark:bg-sky-950/60'
+                      : 'border-[#DCE8F5] dark:border-slate-700 bg-white/85 dark:bg-slate-800/70 hover:border-[#0E2954]/40'
+                  }`}
+                >
+                  {hasVoted && (
+                    <motion.span
+                      aria-hidden="true"
+                      initial={{ width: 0 }}
+                      animate={{ width: `${pct}%` }}
+                      transition={{ duration: 0.35, ease: [0.22, 1, 0.36, 1] }}
+                      className={`absolute inset-y-0 left-0 ${
+                        isSelected
+                          ? 'bg-[#1D4ED8]/18 dark:bg-sky-400/20'
+                          : 'bg-slate-200/50 dark:bg-slate-700/30'
+                      }`}
+                    />
+                  )}
+                  <span className="relative flex items-center justify-between gap-2 text-[12.5px] font-bold text-[#0E2954] dark:text-slate-100">
+                    <span className="flex items-center gap-2 min-w-0">
+                      <span
+                        className={`w-4 h-4 rounded-full border-2 flex items-center justify-center shrink-0 transition-colors ${
+                          isSelected
+                            ? 'border-[#1D4ED8] bg-[#1D4ED8] text-white'
+                            : 'border-slate-300 dark:border-slate-500'
+                        }`}
+                      >
+                        {isSelected && <Check className="w-2.5 h-2.5 stroke-[3]" />}
+                      </span>
+                      <span className="break-words">{opt}</span>
+                    </span>
+                    {hasVoted && (
+                      <span className="text-[10.5px] font-mono-tabular font-black text-[#1D4ED8] dark:text-sky-300 shrink-0">
+                        {pct}%
+                      </span>
+                    )}
+                  </span>
+                </motion.button>
+              );
+            })}
+          </div>
+          <div className="mt-2 text-[10px] font-bold text-slate-500 dark:text-slate-400">
+            {hasVoted ? 'Ваш выбор сохранён' : 'Нажмите на вариант, чтобы выбрать'}
+          </div>
+        </div>
+      );
+    }
+
+    if (card.kind === 'checklist') {
+      const doneArr = checklistDoneByMsg[cardKey] || [];
+      const doneCount = doneArr.filter((i) => i >= 0 && i < card.items.length).length;
+      const pct = card.items.length
+        ? Math.round((doneCount / card.items.length) * 100)
+        : 0;
+      return (
+        <div
+          className={`w-full min-w-[215px] sm:min-w-[250px] max-w-[340px] rounded-2xl p-3 border-2 ${
+            isMine
+              ? 'bg-white/90 dark:bg-slate-900/75 border-emerald-400/50'
+              : 'bg-gradient-to-br from-emerald-50 via-white to-teal-50/70 dark:from-slate-800/95 dark:to-emerald-950/35 border-emerald-300/80 dark:border-emerald-500/40'
+          }`}
+        >
+          <div className="flex items-center justify-between gap-2 mb-1.5">
+            <span className="inline-flex items-center gap-1.5">
+              <span className="w-5 h-5 rounded-lg bg-emerald-500 text-white flex items-center justify-center shrink-0">
+                <ListChecks className="w-3 h-3" />
+              </span>
+              <span className="text-[10px] font-black uppercase tracking-wider text-emerald-700 dark:text-emerald-300">
+                Чек-лист
+              </span>
+            </span>
+            <span className="px-2 py-0.5 rounded-full bg-emerald-100 dark:bg-emerald-900/70 text-[10px] font-mono-tabular font-black text-emerald-800 dark:text-emerald-200">
+              {doneCount}/{card.items.length}
+            </span>
+          </div>
+          <div className="text-[13.5px] font-extrabold text-[#0E2954] dark:text-white leading-snug mb-2">
+            {renderHighlightedText(card.title, inChatSearchQuery)}
+          </div>
+          <div className="h-1.5 w-full rounded-full bg-emerald-100 dark:bg-slate-700 overflow-hidden mb-2.5">
+            <motion.div
+              initial={false}
+              animate={{ width: `${pct}%` }}
+              transition={{ duration: 0.28, ease: 'easeOut' }}
+              className="h-full rounded-full bg-emerald-500"
+            />
+          </div>
+          <div className="space-y-1.5">
+            {card.items.map((item, idx) => {
+              const checked = doneArr.includes(idx);
+              return (
+                <button
+                  key={`${cardKey}-chk-${idx}`}
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    toggleChecklistItem(cardKey, idx);
+                  }}
+                  className="w-full flex items-start gap-2 text-left rounded-xl px-2 py-1.5 hover:bg-emerald-100/50 dark:hover:bg-slate-800/70 transition-colors cursor-pointer"
+                >
+                  <span
+                    className={`mt-0.5 w-4 h-4 rounded-md border-2 flex items-center justify-center shrink-0 transition-colors ${
+                      checked
+                        ? 'bg-emerald-500 border-emerald-500 text-white'
+                        : 'border-emerald-400/80 dark:border-emerald-500/60 bg-white dark:bg-slate-900'
+                    }`}
+                  >
+                    {checked && <Check className="w-2.5 h-2.5 stroke-[3]" />}
+                  </span>
+                  <span
+                    className={`text-[13px] leading-snug break-words transition-opacity ${
+                      checked
+                        ? 'line-through opacity-55 font-medium'
+                        : 'font-semibold text-[#0E2954] dark:text-slate-100'
+                    }`}
+                  >
+                    {renderHighlightedText(item, inChatSearchQuery)}
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      );
+    }
+
+    if (card.kind === 'homework') {
+      const done = Boolean(hwDoneByMsg[cardKey]);
+      return (
+        <div
+          className={`w-full min-w-[220px] sm:min-w-[260px] max-w-[350px] rounded-2xl overflow-hidden border-2 ${
+            done
+              ? 'border-emerald-400/70 bg-emerald-50/70 dark:bg-emerald-950/30'
+              : 'border-[#0E2954]/20 dark:border-sky-400/35 bg-white/95 dark:bg-slate-900/80'
+          }`}
+        >
+          <div className="px-3 py-2 bg-gradient-to-r from-[#0E2954] to-[#1D4ED8] text-white flex items-center justify-between gap-2">
+            <span className="inline-flex items-center gap-1.5 text-[10.5px] font-black uppercase tracking-wider">
+              <BookOpen className="w-3.5 h-3.5 text-[#FFE135]" />
+              Домашнее задание
+            </span>
+            <span className="px-2 py-0.5 rounded-full bg-white/20 text-[10px] font-extrabold truncate max-w-[130px]">
+              {card.subject}
+            </span>
+          </div>
+          <div className="p-3 space-y-2">
+            <div className="text-[13.5px] font-semibold text-[#0E2954] dark:text-slate-100 whitespace-pre-wrap break-words leading-snug">
+              {renderHighlightedText(card.task, inChatSearchQuery)}
+            </div>
+            <div className="flex flex-wrap items-center justify-between gap-2 pt-1.5 border-t border-slate-200/70 dark:border-slate-700/70">
+              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg bg-amber-100 dark:bg-amber-900/50 text-[10.5px] font-extrabold text-amber-800 dark:text-amber-200">
+                <Clock className="w-3 h-3" />
+                {card.deadline}
+              </span>
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  toggleHwDone(cardKey);
+                }}
+                className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[10.5px] font-black border cursor-pointer transition-colors ${
+                  done
+                    ? 'bg-emerald-500 border-emerald-600 text-white'
+                    : 'bg-white dark:bg-slate-800 border-[#0E2954]/20 dark:border-slate-600 text-[#0E2954] dark:text-slate-100 hover:bg-emerald-50'
+                }`}
+              >
+                <Check className="w-3 h-3" />
+                {done ? 'Сделано' : 'Отметить'}
+              </button>
+            </div>
+          </div>
+        </div>
+      );
+    }
+
+    if (card.kind === 'reminder') {
+      const done = Boolean(reminderDoneByMsg[cardKey]);
+      return (
+        <div
+          className={`w-full min-w-[205px] max-w-[330px] rounded-2xl p-3 border-2 ${
+            done
+              ? 'bg-slate-100/80 dark:bg-slate-800/60 border-slate-300 dark:border-slate-700 opacity-80'
+              : 'bg-gradient-to-br from-violet-50 via-white to-amber-50/70 dark:from-violet-950/50 dark:to-slate-900/80 border-violet-300 dark:border-violet-500/45'
+          }`}
+        >
+          <div className="flex items-center justify-between gap-2 mb-1.5">
+            <span className="inline-flex items-center gap-1.5 text-[10px] font-black uppercase tracking-wider text-violet-700 dark:text-violet-300">
+              <Bell className="w-3.5 h-3.5" />
+              Напоминание
+            </span>
+            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-violet-100 dark:bg-violet-900/70 text-[10px] font-extrabold text-violet-800 dark:text-violet-200">
+              <Clock className="w-2.5 h-2.5" />
+              {card.timeLabel}
+            </span>
+          </div>
+          <div
+            className={`text-[13.5px] font-semibold leading-snug break-words mb-2 ${
+              done ? 'line-through text-slate-500' : 'text-[#0E2954] dark:text-slate-100'
+            }`}
+          >
+            {renderHighlightedText(card.note, inChatSearchQuery)}
+          </div>
+          <button
+            type="button"
+            onClick={(e) => {
+              e.stopPropagation();
+              toggleReminderDone(cardKey);
+            }}
+            className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[10.5px] font-black border cursor-pointer transition-colors ${
+              done
+                ? 'bg-emerald-500 border-emerald-600 text-white'
+                : 'bg-white dark:bg-slate-800 border-violet-300 dark:border-violet-600 text-violet-700 dark:text-violet-200'
+            }`}
+          >
+            <Check className="w-3 h-3" />
+            {done ? 'Выполнено' : 'Готово'}
+          </button>
+        </div>
+      );
+    }
+
+    if (card.kind === 'link') {
+      return (
+        <a
+          href={card.url}
+          target="_blank"
+          rel="noopener noreferrer"
+          onClick={(e) => e.stopPropagation()}
+          className="block w-full min-w-[205px] max-w-[330px] rounded-2xl border-l-4 border-l-[#1D4ED8] border border-[#1D4ED8]/25 bg-white/95 dark:bg-slate-900/80 p-3 hover:bg-sky-50/70 dark:hover:bg-slate-800/90 transition-colors group/link"
+        >
+          <div className="flex items-center justify-between gap-2 mb-1">
+            <span className="inline-flex items-center gap-1 text-[10px] font-black uppercase tracking-wider text-[#1D4ED8] dark:text-sky-300 truncate">
+              <Globe className="w-3 h-3 shrink-0" />
+              {card.hostname}
+            </span>
+            <ExternalLink className="w-3.5 h-3.5 text-[#1D4ED8] dark:text-sky-300 shrink-0 transition-transform group-hover/link:translate-x-0.5 group-hover/link:-translate-y-0.5" />
+          </div>
+          <div className="text-[13.5px] font-extrabold text-[#0E2954] dark:text-white leading-snug break-words">
+            {renderHighlightedText(card.title, inChatSearchQuery)}
+          </div>
+          <div className="mt-1 text-[11px] font-medium text-slate-500 dark:text-slate-400 truncate">
+            {card.url}
+          </div>
+        </a>
+      );
+    }
+
+    if (card.kind === 'subject') {
+      return (
+        <div className="space-y-1.5">
+          <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-orange-100 dark:bg-orange-900/60 border border-orange-300/80 dark:border-orange-600/50 text-[10.5px] font-black text-orange-800 dark:text-orange-200">
+            <BookOpen className="w-3 h-3" />
+            {card.subject}
+          </span>
+          <p className="text-[14px] whitespace-pre-wrap break-words leading-[1.45]">
+            {renderHighlightedText(card.body, inChatSearchQuery)}
+          </p>
+        </div>
+      );
+    }
+
+    if (card.kind === 'sticker') {
+      return (
+        <motion.div
+          initial={shouldAnimate ? { scale: 0.6, rotate: -6, opacity: 0 } : false}
+          animate={{ scale: 1, rotate: 0, opacity: 1 }}
+          whileHover={shouldAnimate ? { scale: 1.08, rotate: 3 } : undefined}
+          whileTap={shouldAnimate ? { scale: 0.92, rotate: -3 } : undefined}
+          transition={SPRING_UI}
+          className="inline-block select-none py-0.5"
+        >
+          <SchoolStickerSvg stickerId={card.stickerId} size="chat" />
+        </motion.div>
+      );
+    }
+
+    if (card.kind === 'spoiler') {
+      return (
+        <SpoilerTicketCard
+          caption={card.caption}
+          secret={card.secret}
+          query={inChatSearchQuery}
+        />
+      );
+    }
+
+    const calloutStyles = {
+      important: {
+        wrap: 'border-l-rose-500 bg-rose-50/90 dark:bg-rose-950/45 border-rose-200 dark:border-rose-800/50',
+        badge: 'text-rose-700 dark:text-rose-300',
+        icon: <AlertTriangle className="w-3.5 h-3.5 shrink-0" />,
+        bodyCls: 'font-bold text-[#0E2954] dark:text-slate-100',
+      },
+      question: {
+        wrap: 'border-l-sky-500 bg-sky-50/90 dark:bg-sky-950/45 border-sky-200 dark:border-sky-800/50',
+        badge: 'text-sky-700 dark:text-sky-300',
+        icon: <HelpCircle className="w-3.5 h-3.5 shrink-0" />,
+        bodyCls: 'font-semibold text-[#0E2954] dark:text-slate-100',
+      },
+      idea: {
+        wrap: 'border-l-amber-500 bg-amber-50/95 dark:bg-amber-950/40 border-amber-200 dark:border-amber-800/50',
+        badge: 'text-amber-700 dark:text-amber-300',
+        icon: <Lightbulb className="w-3.5 h-3.5 shrink-0" />,
+        bodyCls: 'font-semibold text-[#0E2954] dark:text-slate-100',
+      },
+      pin: {
+        wrap: 'border-l-violet-500 bg-violet-50/90 dark:bg-violet-950/45 border-violet-200 dark:border-violet-800/50',
+        badge: 'text-violet-700 dark:text-violet-300',
+        icon: <Pin className="w-3.5 h-3.5 shrink-0" />,
+        bodyCls: 'font-semibold text-[#0E2954] dark:text-slate-100',
+      },
+      quote: {
+        wrap: 'border-l-[#0E2954] dark:border-l-sky-300 bg-slate-100/90 dark:bg-slate-800/75 border-slate-200 dark:border-slate-700',
+        badge: 'text-[#0E2954] dark:text-sky-300',
+        icon: <Quote className="w-3.5 h-3.5 shrink-0" />,
+        bodyCls: 'italic font-medium text-[#0E2954] dark:text-slate-100',
+      },
+    }[card.tone];
+
+    return (
+      <div
+        className={`w-full min-w-[180px] rounded-xl border border-l-4 px-3 py-2 ${calloutStyles.wrap}`}
+      >
+        <div
+          className={`inline-flex items-center gap-1 text-[10px] font-black uppercase tracking-wider mb-1 ${calloutStyles.badge}`}
+        >
+          {calloutStyles.icon}
+          {card.label}
+        </div>
+        <p
+          className={`text-[13.5px] whitespace-pre-wrap break-words leading-[1.45] ${calloutStyles.bodyCls}`}
+        >
+          {renderHighlightedText(card.body, inChatSearchQuery)}
+        </p>
+      </div>
+    );
+  };
 
   const renderBubbleContent = (opts: {
     rawText: string;
@@ -2903,13 +3883,8 @@ const ChatViewInner: React.FC<ChatViewProps> = ({
     isStaff?: boolean;
     timestampMs?: number;
     editedAtMs?: number;
-    readers?: ReadCursorItem[];
     reactionEmoji?: string;
     msgId?: string;
-    senderName?: string;
-    senderRole?: 'student' | 'ustaz';
-    senderAccountId?: string;
-    senderUid?: string;
     actionsTrigger?: React.ReactNode;
   }) => {
     const {
@@ -2921,20 +3896,13 @@ const ChatViewInner: React.FC<ChatViewProps> = ({
       isStaff = false,
       timestampMs = Date.now(),
       editedAtMs,
-      readers = [],
       reactionEmoji,
       msgId,
-      senderName = '',
-      senderRole = isStaff ? 'ustaz' : 'student',
-      senderAccountId = '',
-      senderUid = '',
       actionsTrigger,
     } = opts;
     const parsed = parseReplyQuotedText(rawText);
-    const hasReaders = readers.length > 0;
-    const snippetForModal =
-      parsed.body ||
-      (imageDataUrl ? '📷 Фото' : audioDataUrl ? '🎤 Голосовое' : 'Сообщение');
+    const richCard = parsed.body ? parseRichCard(parsed.body) : null;
+    const richCardKey = msgId || `${timestampMs}-${rawText.slice(0, 24)}`;
 
     return (
       <>
@@ -2987,80 +3955,93 @@ const ChatViewInner: React.FC<ChatViewProps> = ({
           />
         )}
 
-        <div className="flex flex-wrap items-end gap-x-2 gap-y-0.5">
-          {parsed.body && (
-            <p className="text-[14px] whitespace-pre-wrap break-words leading-[1.45] flex-1 min-w-[60px]">
-              {renderHighlightedText(parsed.body, inChatSearchQuery)}
-            </p>
-          )}
-          <span
-            className={`ml-auto inline-flex items-center gap-1 text-[10px] font-mono-tabular font-bold select-none shrink-0 translate-y-[1px] ${
-              isMine
-                ? 'text-[#1D4ED8] dark:text-sky-300/90'
-                : 'text-[#64748B] dark:text-slate-400'
-            }`}
-          >
-            {msgId && bookmarksMap[msgId] && (
-              <Bookmark className="w-3 h-3 fill-[#F59E0B] text-[#F59E0B]" />
-            )}
-            {editedAtMs && (
-              <span className="font-sans italic font-semibold opacity-75">
-                изм.
-              </span>
-            )}
-            {formatMessageClock(timestampMs)}
-            {isMine && (
-              <button
-                type="button"
-                onClick={(e) => {
-                  e.stopPropagation();
-                  if (!msgId) return;
-                  setReadersModalTarget({
-                    id: msgId,
-                    senderName,
-                    senderRole,
-                    senderAccountId,
-                    senderUid,
-                    preview: snippetForModal.slice(0, 90),
-                    createdAtMs: timestampMs,
-                  });
-                }}
-                title={
-                  hasReaders
-                    ? `Прочитали: ${readers.map((r) => r.readerName).join(', ')}`
-                    : 'Отправлено · пока никто не прочитал'
-                }
-                aria-label="Посмотреть кто прочитал"
-                className="inline-flex items-center gap-0.5 hover:opacity-80 cursor-pointer"
+        {richCard ? (
+          <div className="space-y-1">
+            {renderRichCardBlock(richCard, richCardKey, isMine)}
+            <div className="flex items-center justify-end">
+              <span
+                className={`inline-flex items-center gap-1 text-[10px] font-mono-tabular font-bold select-none shrink-0 ${
+                  isMine
+                    ? 'text-[#1D4ED8] dark:text-sky-300/90'
+                    : 'text-[#64748B] dark:text-slate-400'
+                }`}
               >
-                {hasReaders ? (
-                  <>
-                    <CheckCheck className="w-3.5 h-3.5 text-[#1D4ED8] dark:text-sky-300" />
-                    {readers.length > 1 && (
-                      <span className="text-[9.5px] font-black">
-                        {readers.length}
-                      </span>
-                    )}
-                  </>
-                ) : (
-                  <Check className="w-3.5 h-3.5 opacity-65" />
+                {msgId && bookmarksMap[msgId] && (
+                  <Bookmark className="w-3 h-3 fill-[#F59E0B] text-[#F59E0B]" />
                 )}
-              </button>
+                {editedAtMs && (
+                  <span className="font-sans italic font-semibold opacity-75">
+                    изм.
+                  </span>
+                )}
+                {cs.showTimestamps && formatMessageClock(timestampMs)}
+                {isMine && cs.showTimestamps && (
+                  <Check className="w-3.5 h-3.5 opacity-70" aria-hidden="true" />
+                )}
+                {actionsTrigger}
+              </span>
+            </div>
+          </div>
+        ) : (
+          <div className="flex flex-wrap items-end gap-x-2 gap-y-0.5">
+            {parsed.body && (
+              <p className={`${chatFontSizeCls} whitespace-pre-wrap break-words leading-[1.45] flex-1 min-w-[60px]`}>
+                {renderHighlightedText(parsed.body, inChatSearchQuery)}
+              </p>
             )}
-            {actionsTrigger}
-          </span>
-        </div>
-
-        {reactionEmoji && (
-          <motion.div
-            initial={shouldAnimate ? { scale: 0.5, opacity: 0 } : false}
-            animate={{ scale: 1, opacity: 1 }}
-            transition={SPRING_UI}
-            className="mt-1 inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-[#FFE135]/65 dark:bg-slate-700 border border-[#0E2954]/25 text-xs leading-none"
-          >
-            <span>{reactionEmoji}</span>
-          </motion.div>
+            <span
+              className={`ml-auto inline-flex items-center gap-1 text-[10px] font-mono-tabular font-bold select-none shrink-0 translate-y-[1px] ${
+                isMine
+                  ? 'text-[#1D4ED8] dark:text-sky-300/90'
+                  : 'text-[#64748B] dark:text-slate-400'
+              }`}
+            >
+              {msgId && bookmarksMap[msgId] && (
+                <Bookmark className="w-3 h-3 fill-[#F59E0B] text-[#F59E0B]" />
+              )}
+              {editedAtMs && (
+                <span className="font-sans italic font-semibold opacity-75">
+                  изм.
+                </span>
+              )}
+              {cs.showTimestamps && formatMessageClock(timestampMs)}
+              {isMine && cs.showTimestamps && (
+                <Check className="w-3.5 h-3.5 opacity-70" aria-hidden="true" />
+              )}
+              {actionsTrigger}
+            </span>
+          </div>
         )}
+
+        <AnimatePresence>
+          {reactionEmoji && (
+            <motion.button
+              type="button"
+              key={`react-${reactionEmoji}`}
+              onClick={(e) => {
+                e.stopPropagation();
+                if (msgId) toggleReaction(msgId, reactionEmoji);
+              }}
+              initial={
+                shouldAnimate
+                  ? { scale: 0, rotate: -25, opacity: 0, y: 6 }
+                  : false
+              }
+              animate={{ scale: 1, rotate: 0, opacity: 1, y: 0 }}
+              exit={
+                shouldAnimate
+                  ? { scale: 0.3, opacity: 0, y: -4 }
+                  : undefined
+              }
+              whileHover={shouldAnimate ? { scale: 1.18, rotate: 6 } : undefined}
+              whileTap={shouldAnimate ? { scale: 0.84 } : undefined}
+              transition={SPRING_UI}
+              className="mt-1 inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-[#FFE135]/75 dark:bg-slate-700 border border-[#0E2954]/25 text-xs leading-none cursor-pointer shadow-2xs"
+            >
+              <span>{reactionEmoji}</span>
+            </motion.button>
+          )}
+        </AnimatePresence>
       </>
     );
   };
@@ -3079,22 +4060,14 @@ const ChatViewInner: React.FC<ChatViewProps> = ({
       canEdit: boolean;
       canDelete: boolean;
       isMine: boolean;
-      studentUid?: string;
+      threadId?: string;
     },
-    readers: ReadCursorItem[],
     openUpward = false
   ) => {
     const reactionEmoji = localReactions[msg.id];
     const isBookmarked = Boolean(bookmarksMap[msg.id]);
     const isPinned = activePinned?.id === msg.id;
     const hasMedia = Boolean(msg.audioDataUrl || msg.imageDataUrl);
-    const snippetForModal =
-      parseReplyQuotedText(msg.text).body ||
-      (msg.imageDataUrl
-        ? '📷 Фото'
-        : msg.audioDataUrl
-          ? '🎤 Голосовое сообщение'
-          : 'Сообщение');
 
     return (
       <motion.div
@@ -3113,47 +4086,26 @@ const ChatViewInner: React.FC<ChatViewProps> = ({
       >
         {/* Quick Emoji Reactions */}
         <div className="flex items-center justify-between gap-1 px-1.5 py-1 rounded-xl bg-[#E5F6FE]/70 dark:bg-slate-800/80">
-          {REACTION_OPTIONS.map((em) => (
-            <button
+          {REACTION_OPTIONS.map((em, emIdx) => (
+            <motion.button
               key={em}
               type="button"
+              initial={shouldAnimate ? { scale: 0, y: 8 } : false}
+              animate={{ scale: 1, y: 0 }}
+              transition={{ ...SPRING_UI, delay: emIdx * 0.03 }}
+              whileHover={shouldAnimate ? { scale: 1.32, y: -3, rotate: emIdx % 2 === 0 ? -8 : 8 } : undefined}
+              whileTap={shouldAnimate ? { scale: 0.78 } : undefined}
               onClick={() => toggleReaction(msg.id, em)}
-              className={`w-9 h-8 rounded-lg text-base flex items-center justify-center cursor-pointer transition-transform hover:scale-120 ${
+              className={`w-9 h-8 rounded-lg text-base flex items-center justify-center cursor-pointer ${
                 reactionEmoji === em
                   ? 'bg-[#FFE135] border border-[#0E2954]/50 shadow-2xs'
                   : 'hover:bg-white dark:hover:bg-slate-700'
               }`}
             >
               {em}
-            </button>
+            </motion.button>
           ))}
         </div>
-
-        {/* Read Receipts */}
-        <button
-          type="button"
-          onClick={() => {
-            setActiveTouchMsgId(null);
-            setReadersModalTarget({
-              id: msg.id,
-              senderName: msg.senderName,
-              senderRole: msg.senderRole,
-              senderAccountId: msg.senderAccountId,
-              senderUid: msg.senderUid,
-              preview: snippetForModal.slice(0, 90),
-              createdAtMs: msg.createdAtMs,
-            });
-          }}
-          className="w-full px-2.5 py-1.5 rounded-xl text-left text-xs font-bold text-[#0E2954] dark:text-slate-100 hover:bg-[#E5F6FE] dark:hover:bg-slate-800 flex items-center justify-between gap-2 cursor-pointer transition-colors"
-        >
-          <span className="flex items-center gap-2">
-            <CheckCheck className="w-3.5 h-3.5 text-[#1D4ED8] dark:text-sky-400 shrink-0" />
-            <span>Кто прочитал</span>
-          </span>
-          <span className="px-1.5 py-0.5 rounded-full bg-[#E5F6FE] dark:bg-slate-800 border border-[#0E2954]/15 text-[10px] font-mono-tabular font-black text-[#1D4ED8] dark:text-sky-300">
-            {readers.length}
-          </span>
-        </button>
 
         {/* Reply */}
         {isLoggedIn && activeChannelTab !== 'broadcast' && (
@@ -3185,7 +4137,7 @@ const ChatViewInner: React.FC<ChatViewProps> = ({
                 msg.senderName,
                 msg.text,
                 hasMedia,
-                msg.studentUid
+                msg.threadId
               )
             }
             className="w-full px-2.5 py-1.5 rounded-xl text-left text-xs font-bold text-[#0E2954] dark:text-slate-100 hover:bg-[#E5F6FE] dark:hover:bg-slate-800 flex items-center gap-2 cursor-pointer transition-colors"
@@ -3289,7 +4241,7 @@ const ChatViewInner: React.FC<ChatViewProps> = ({
               type="button"
               onClick={() => {
                 setActiveTouchMsgId(null);
-                handleDeleteMessage(msg.id, msg.studentUid);
+                handleDeleteMessage(msg.id, msg.threadId);
               }}
               className="w-full px-2.5 py-1.5 rounded-xl text-left text-xs font-extrabold text-rose-600 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/40 flex items-center gap-2 cursor-pointer transition-colors"
             >
@@ -3397,7 +4349,7 @@ const ChatViewInner: React.FC<ChatViewProps> = ({
               className="absolute bottom-full left-3 sm:left-5 mb-2.5 z-50 w-[calc(100%-1.5rem)] max-w-sm max-h-[min(58dvh,380px)] flex flex-col rounded-3xl border-[2.5px] border-[#0E2954] dark:border-slate-600 bg-[#FFFDF5] dark:bg-slate-900 shadow-2xl overflow-hidden"
             >
               <div className="p-2 border-b-2 border-[#0E2954]/20 dark:border-slate-800 flex items-center justify-between gap-2 bg-gradient-to-b from-[#BCE8FC] via-[#E5F6FE] to-[#BCE8FC] dark:from-slate-800 dark:to-slate-900 shrink-0">
-                <div className="flex items-center gap-1 p-0.5 rounded-xl bg-white/90 dark:bg-slate-900 border border-[#0E2954]/15">
+                <div className="flex items-center gap-0.5 p-0.5 rounded-xl bg-white/90 dark:bg-slate-900 border border-[#0E2954]/15 min-w-0">
                   <button
                     type="button"
                     onClick={() => setEmojiPickerTab('emoji')}
@@ -3406,7 +4358,7 @@ const ChatViewInner: React.FC<ChatViewProps> = ({
                         ? { backgroundColor: accentHex }
                         : undefined
                     }
-                    className={`px-3 py-1 rounded-lg text-xs font-extrabold cursor-pointer transition-colors ${
+                    className={`px-2.5 py-1 rounded-lg text-[11.5px] font-extrabold cursor-pointer transition-colors whitespace-nowrap ${
                       emojiPickerTab === 'emoji'
                         ? 'text-[#0E2954] border border-[#0E2954]/70'
                         : 'text-slate-600 dark:text-slate-300'
@@ -3416,63 +4368,147 @@ const ChatViewInner: React.FC<ChatViewProps> = ({
                   </button>
                   <button
                     type="button"
+                    onClick={() => setEmojiPickerTab('stickers')}
+                    style={
+                      emojiPickerTab === 'stickers'
+                        ? { backgroundColor: accentHex }
+                        : undefined
+                    }
+                    className={`px-2.5 py-1 rounded-lg text-[11.5px] font-extrabold cursor-pointer transition-colors whitespace-nowrap ${
+                      emojiPickerTab === 'stickers'
+                        ? 'text-[#0E2954] border border-[#0E2954]/70'
+                        : 'text-slate-600 dark:text-slate-300'
+                    }`}
+                  >
+                    Стикеры
+                  </button>
+                  <button
+                    type="button"
                     onClick={() => setEmojiPickerTab('phrases')}
                     style={
                       emojiPickerTab === 'phrases'
                         ? { backgroundColor: accentHex }
                         : undefined
                     }
-                    className={`px-3 py-1 rounded-lg text-xs font-extrabold cursor-pointer transition-colors ${
+                    className={`px-2.5 py-1 rounded-lg text-[11.5px] font-extrabold cursor-pointer transition-colors whitespace-nowrap ${
                       emojiPickerTab === 'phrases'
                         ? 'text-[#0E2954] border border-[#0E2954]/70'
                         : 'text-slate-600 dark:text-slate-300'
                     }`}
                   >
-                    Фразы {className}
+                    Фразы
                   </button>
                 </div>
                 <button
                   type="button"
                   aria-label="Закрыть панель смайлов"
                   onClick={() => setShowEmojiPicker(false)}
-                  className="p-1.5 rounded-full text-[#0E2954] dark:text-slate-300 hover:bg-white dark:hover:bg-slate-800 cursor-pointer"
+                  className="p-1.5 rounded-full text-[#0E2954] dark:text-slate-300 hover:bg-white dark:hover:bg-slate-800 cursor-pointer shrink-0"
                 >
                   <X className="w-3.5 h-3.5" />
                 </button>
               </div>
 
-              {emojiPickerTab === 'emoji' ? (
-                <div className="p-3 grid grid-cols-8 gap-1.5 overflow-y-auto">
-                  {QUICK_EMOJIS.map((em) => (
-                    <motion.button
-                      key={em}
-                      type="button"
-                      whileHover={shouldAnimate ? { scale: 1.2 } : undefined}
-                      whileTap={shouldAnimate ? { scale: 0.85 } : undefined}
-                      onClick={() => insertIntoDraft(em)}
-                      className="h-9 rounded-xl hover:bg-[#E5F6FE] dark:hover:bg-slate-800 text-lg flex items-center justify-center cursor-pointer"
-                    >
-                      {em}
-                    </motion.button>
-                  ))}
-                </div>
-              ) : (
-                <div className="p-2 overflow-y-auto space-y-1">
-                  {QUICK_PHRASES_5M.map((phrase) => (
-                    <button
-                      key={phrase}
-                      type="button"
-                      onClick={() => {
-                        insertIntoDraft(phrase, true);
-                        setShowEmojiPicker(false);
-                      }}
-                      className="w-full text-left px-3 py-2 rounded-xl text-xs font-semibold text-[#0E2954] dark:text-slate-100 hover:bg-[#E5F6FE] dark:hover:bg-slate-800 transition-colors cursor-pointer"
-                    >
-                      {phrase}
-                    </button>
-                  ))}
-                </div>
-              )}
+              <AnimatePresence mode="wait" initial={false}>
+                {emojiPickerTab === 'emoji' ? (
+                  <motion.div
+                    key="emoji-grid"
+                    initial={shouldAnimate ? { opacity: 0, x: -12 } : false}
+                    animate={{ opacity: 1, x: 0 }}
+                    exit={shouldAnimate ? { opacity: 0, x: 12 } : undefined}
+                    transition={{ duration: 0.16 }}
+                    className="p-3 grid grid-cols-8 gap-1.5 overflow-y-auto"
+                  >
+                    {QUICK_EMOJIS.map((em, emIdx) => (
+                      <motion.button
+                        key={em}
+                        type="button"
+                        initial={shouldAnimate ? { scale: 0.5, opacity: 0 } : false}
+                        animate={{ scale: 1, opacity: 1 }}
+                        transition={{
+                          ...SPRING_UI,
+                          delay: Math.min(0.24, emIdx * 0.015),
+                        }}
+                        whileHover={
+                          shouldAnimate
+                            ? { scale: 1.32, y: -3, rotate: emIdx % 2 === 0 ? -10 : 10 }
+                            : undefined
+                        }
+                        whileTap={shouldAnimate ? { scale: 0.78 } : undefined}
+                        onClick={() => insertIntoDraft(em)}
+                        className="h-9 rounded-xl hover:bg-[#E5F6FE] dark:hover:bg-slate-800 text-lg flex items-center justify-center cursor-pointer"
+                      >
+                        {em}
+                      </motion.button>
+                    ))}
+                  </motion.div>
+                ) : emojiPickerTab === 'stickers' ? (
+                  <motion.div
+                    key="stickers-grid"
+                    initial={shouldAnimate ? { opacity: 0, scale: 0.94 } : false}
+                    animate={{ opacity: 1, scale: 1 }}
+                    exit={shouldAnimate ? { opacity: 0, scale: 0.94 } : undefined}
+                    transition={{ duration: 0.16 }}
+                    className="p-2.5 grid grid-cols-3 gap-2 overflow-y-auto"
+                  >
+                    {SCHOOL_STICKERS.map((stk, sIdx) => (
+                      <motion.button
+                        key={stk.id}
+                        type="button"
+                        initial={shouldAnimate ? { scale: 0.72, opacity: 0 } : false}
+                        animate={{ scale: 1, opacity: 1 }}
+                        transition={{
+                          ...SPRING_UI,
+                          delay: Math.min(0.22, sIdx * 0.02),
+                        }}
+                        whileHover={
+                          shouldAnimate
+                            ? { scale: 1.09, rotate: sIdx % 2 === 0 ? -3 : 3 }
+                            : undefined
+                        }
+                        whileTap={shouldAnimate ? { scale: 0.9 } : undefined}
+                        onClick={() => {
+                          setShowEmojiPicker(false);
+                          void sendPayload(encodeStickerMessage(stk.id));
+                        }}
+                        title={stk.label.replace('\n', ' ')}
+                        aria-label={`Отправить стикер: ${stk.label.replace('\n', ' ')}`}
+                        className="aspect-square p-1 rounded-2xl hover:bg-[#E5F6FE]/80 dark:hover:bg-slate-800 transition-colors cursor-pointer flex items-center justify-center"
+                      >
+                        <SchoolStickerSvg stickerId={stk.id} size="picker" />
+                      </motion.button>
+                    ))}
+                  </motion.div>
+                ) : (
+                  <motion.div
+                    key="phrases-list"
+                    initial={shouldAnimate ? { opacity: 0, x: 12 } : false}
+                    animate={{ opacity: 1, x: 0 }}
+                    exit={shouldAnimate ? { opacity: 0, x: -12 } : undefined}
+                    transition={{ duration: 0.16 }}
+                    className="p-2 overflow-y-auto space-y-1"
+                  >
+                    {QUICK_PHRASES_5M.map((phrase, pIdx) => (
+                      <motion.button
+                        key={phrase}
+                        type="button"
+                        initial={shouldAnimate ? { opacity: 0, x: 10 } : false}
+                        animate={{ opacity: 1, x: 0 }}
+                        transition={{ delay: pIdx * 0.025, duration: 0.18 }}
+                        whileHover={shouldAnimate ? { x: 4 } : undefined}
+                        whileTap={shouldAnimate ? { scale: 0.98 } : undefined}
+                        onClick={() => {
+                          insertIntoDraft(phrase, true);
+                          setShowEmojiPicker(false);
+                        }}
+                        className="w-full text-left px-3 py-2 rounded-xl text-xs font-semibold text-[#0E2954] dark:text-slate-100 hover:bg-[#E5F6FE] dark:hover:bg-slate-800 transition-colors cursor-pointer"
+                      >
+                        {phrase}
+                      </motion.button>
+                    ))}
+                  </motion.div>
+                )}
+              </AnimatePresence>
             </motion.div>
           )}
         </AnimatePresence>
@@ -3519,11 +4555,12 @@ const ChatViewInner: React.FC<ChatViewProps> = ({
                     {attachPanelView === 'poll' && 'Создать опрос'}
                     {attachPanelView === 'checklist' && 'Список задач / Чек-лист'}
                     {attachPanelView === 'spoiler' && 'Скрытый текст (спойлер)'}
-                    {attachPanelView === 'link' && 'Отправить ссылку'}
-                    {attachPanelView === 'reminder' && 'Напоминание в чат'}
+                    {attachPanelView === 'link' && 'Карточка ссылки'}
+                    {attachPanelView === 'reminder' && 'Карточка напоминания'}
                     {attachPanelView === 'schedule' && 'Таймер отправки'}
                     {attachPanelView === 'subject' && `Предметы класса ${className}`}
-                    {attachPanelView === 'quote' && 'Форматы и выделение'}
+                    {attachPanelView === 'quote' && 'Выделенный блок / Цитата'}
+                    {attachPanelView === 'hw' && 'Карточка ДЗ'}
                   </span>
                 </div>
                 <button
@@ -3653,35 +4690,52 @@ const ChatViewInner: React.FC<ChatViewProps> = ({
                       },
                       {
                         id: 'hw',
-                        label: 'Шаблон ДЗ',
-                        sub: 'Домашнее зад.',
+                        label: 'ДЗ',
+                        sub: 'Карточка урока',
                         icon: <FileText className="w-5 h-5" />,
                         tileCls: 'bg-lime-100 dark:bg-lime-900/60 text-lime-700 dark:text-lime-300 border-lime-300 dark:border-lime-700',
                         disabled: false,
-                        onClick: () => {
-                          insertIntoDraft(
-                            '📝 Домашнее задание\n📚 Предмет: \n📌 Задание: \n⏰ Срок: ',
-                            true
-                          );
-                          setShowAttachMenu(false);
-                          setAttachPanelView('grid');
-                        },
+                        onClick: () => setAttachPanelView('hw'),
                       },
-                    ].map((tool) => (
+                    ].map((tool, toolIdx) => (
                       <motion.button
                         key={tool.id}
                         type="button"
                         disabled={tool.disabled}
-                        whileHover={shouldAnimate && !tool.disabled ? { y: -2, scale: 1.03 } : undefined}
-                        whileTap={shouldAnimate && !tool.disabled ? { scale: 0.94 } : undefined}
+                        initial={
+                          shouldAnimate
+                            ? { opacity: 0, y: 14, scale: 0.8 }
+                            : false
+                        }
+                        animate={{ opacity: 1, y: 0, scale: 1 }}
+                        transition={{
+                          ...SPRING_UI,
+                          delay: Math.min(0.28, toolIdx * 0.025),
+                        }}
+                        whileHover={
+                          shouldAnimate && !tool.disabled
+                            ? { y: -4, scale: 1.06, rotate: toolIdx % 2 === 0 ? -1.5 : 1.5 }
+                            : undefined
+                        }
+                        whileTap={
+                          shouldAnimate && !tool.disabled
+                            ? { scale: 0.9 }
+                            : undefined
+                        }
                         onClick={tool.onClick}
-                        className="flex flex-col items-center justify-center gap-1.5 p-2.5 rounded-2xl border border-[#DCE8F5] dark:border-slate-700/80 bg-white dark:bg-slate-800/80 hover:border-[#0E2954] dark:hover:border-sky-400 transition-all cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
+                        className="flex flex-col items-center justify-center gap-1.5 p-2.5 rounded-2xl border border-[#DCE8F5] dark:border-slate-700/80 bg-white dark:bg-slate-800/80 hover:border-[#0E2954] dark:hover:border-sky-400 transition-colors cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
                       >
-                        <span
+                        <motion.span
+                          whileHover={
+                            shouldAnimate && !tool.disabled
+                              ? { rotate: [0, -12, 10, 0] }
+                              : undefined
+                          }
+                          transition={{ duration: 0.35 }}
                           className={`w-11 h-11 rounded-2xl border flex items-center justify-center ${tool.tileCls}`}
                         >
                           {tool.icon}
-                        </span>
+                        </motion.span>
                         <span className="text-[11.5px] font-extrabold text-[#0E2954] dark:text-slate-100 leading-tight">
                           {tool.label}
                         </span>
@@ -3878,30 +4932,57 @@ const ChatViewInner: React.FC<ChatViewProps> = ({
                       ))}
                     </div>
                   )}
-                  <button
-                    type="button"
-                    disabled={
-                      checklistItems.length === 0 && !checklistDraft.trim()
-                    }
-                    onClick={() => {
-                      const items = checklistDraft.trim()
-                        ? [...checklistItems, checklistDraft.trim()]
-                        : checklistItems;
-                      if (items.length === 0) return;
-                      const formatted = `✅ ${checklistTitle.trim() || 'Чек-лист'}\n${items
-                        .map((it) => `▫️ ${it}`)
-                        .join('\n')}`;
-                      insertIntoDraft(formatted, true);
-                      setChecklistItems([]);
-                      setChecklistDraft('');
-                      setShowAttachMenu(false);
-                      setAttachPanelView('grid');
-                    }}
-                    style={{ backgroundColor: accentHex }}
-                    className="w-full py-2 rounded-xl border-2 border-[#0E2954] font-extrabold text-[#0E2954] cursor-pointer disabled:opacity-45"
-                  >
-                    Вставить чек-лист
-                  </button>
+                  <div className="flex items-center gap-2 pt-1">
+                    <button
+                      type="button"
+                      disabled={
+                        checklistItems.length === 0 && !checklistDraft.trim()
+                      }
+                      onClick={() => {
+                        const items = checklistDraft.trim()
+                          ? [...checklistItems, checklistDraft.trim()]
+                          : checklistItems;
+                        if (items.length === 0) return;
+                        const formatted = `✅ ${checklistTitle.trim() || 'Чек-лист'}\n${items
+                          .map((it) => `▫️ ${it}`)
+                          .join('\n')}`;
+                        insertIntoDraft(formatted, true);
+                        setChecklistItems([]);
+                        setChecklistDraft('');
+                        setShowAttachMenu(false);
+                        setAttachPanelView('grid');
+                      }}
+                      className="flex-1 py-2 rounded-xl border-2 border-[#0E2954]/25 bg-white dark:bg-slate-800 font-extrabold text-[#0E2954] dark:text-slate-100 cursor-pointer disabled:opacity-45"
+                    >
+                      В текст
+                    </button>
+                    {!editingTarget && (
+                      <button
+                        type="button"
+                        disabled={
+                          checklistItems.length === 0 && !checklistDraft.trim()
+                        }
+                        onClick={() => {
+                          const items = checklistDraft.trim()
+                            ? [...checklistItems, checklistDraft.trim()]
+                            : checklistItems;
+                          if (items.length === 0) return;
+                          const formatted = `✅ ${checklistTitle.trim() || 'Чек-лист'}\n${items
+                            .map((it) => `▫️ ${it}`)
+                            .join('\n')}`;
+                          setChecklistItems([]);
+                          setChecklistDraft('');
+                          setShowAttachMenu(false);
+                          setAttachPanelView('grid');
+                          void sendPayload(formatted);
+                        }}
+                        style={{ backgroundColor: accentHex }}
+                        className="flex-1 py-2 rounded-xl border-2 border-[#0E2954] font-extrabold text-[#0E2954] cursor-pointer disabled:opacity-45"
+                      >
+                        Отправить
+                      </button>
+                    )}
+                  </div>
                 </div>
               )}
 
@@ -3924,26 +5005,49 @@ const ChatViewInner: React.FC<ChatViewProps> = ({
                     placeholder="Текст под спойлером..."
                     className="w-full px-3 py-2 rounded-xl border-2 border-[#0E2954]/25 dark:border-slate-600 bg-white dark:bg-slate-800 text-[#0E2954] dark:text-white focus:outline-none focus:border-[#1D4ED8]"
                   />
-                  <button
-                    type="button"
-                    disabled={!spoilerSecret.trim()}
-                    onClick={() => {
-                      const secret = spoilerSecret.replace(/\|/g, '').trim();
-                      if (!secret) return;
-                      const snippet = spoilerPrefix.trim()
-                        ? `${spoilerPrefix.trim()} ||${secret}||`
-                        : `||${secret}||`;
-                      insertIntoDraft(snippet, false);
-                      setSpoilerPrefix('');
-                      setSpoilerSecret('');
-                      setShowAttachMenu(false);
-                      setAttachPanelView('grid');
-                    }}
-                    style={{ backgroundColor: accentHex }}
-                    className="w-full py-2 rounded-xl border-2 border-[#0E2954] font-extrabold text-[#0E2954] cursor-pointer disabled:opacity-45"
-                  >
-                    Вставить спойлер
-                  </button>
+                  <div className="flex items-center gap-2 pt-1">
+                    <button
+                      type="button"
+                      disabled={!spoilerSecret.trim()}
+                      onClick={() => {
+                        const secret = spoilerSecret.replace(/\|/g, '').trim();
+                        if (!secret) return;
+                        const snippet = spoilerPrefix.trim()
+                          ? `${spoilerPrefix.trim()} ||${secret}||`
+                          : `||${secret}||`;
+                        insertIntoDraft(snippet, false);
+                        setSpoilerPrefix('');
+                        setSpoilerSecret('');
+                        setShowAttachMenu(false);
+                        setAttachPanelView('grid');
+                      }}
+                      className="flex-1 py-2 rounded-xl border-2 border-[#0E2954]/25 bg-white dark:bg-slate-800 font-extrabold text-[#0E2954] dark:text-slate-100 cursor-pointer disabled:opacity-45"
+                    >
+                      В текст
+                    </button>
+                    {!editingTarget && (
+                      <button
+                        type="button"
+                        disabled={!spoilerSecret.trim()}
+                        onClick={() => {
+                          const secret = spoilerSecret.replace(/\|/g, '').trim();
+                          if (!secret) return;
+                          const snippet = spoilerPrefix.trim()
+                            ? `${spoilerPrefix.trim()} ||${secret}||`
+                            : `||${secret}||`;
+                          setSpoilerPrefix('');
+                          setSpoilerSecret('');
+                          setShowAttachMenu(false);
+                          setAttachPanelView('grid');
+                          void sendPayload(snippet);
+                        }}
+                        style={{ backgroundColor: accentHex }}
+                        className="flex-1 py-2 rounded-xl border-2 border-[#0E2954] font-extrabold text-[#0E2954] cursor-pointer disabled:opacity-45"
+                      >
+                        Отправить
+                      </button>
+                    )}
+                  </div>
                 </div>
               )}
 
@@ -3963,29 +5067,59 @@ const ChatViewInner: React.FC<ChatViewProps> = ({
                     placeholder="https://..."
                     className="w-full px-3 py-2 rounded-xl border-2 border-[#DCE8F5] dark:border-slate-700 bg-white dark:bg-slate-800 text-[#0E2954] dark:text-white focus:outline-none focus:border-[#1D4ED8]"
                   />
-                  <button
-                    type="button"
-                    disabled={!linkUrl.trim()}
-                    onClick={() => {
-                      const rawUrl = linkUrl.trim();
-                      if (!rawUrl) return;
-                      const normalized = /^https?:\/\//i.test(rawUrl)
-                        ? rawUrl
-                        : `https://${rawUrl}`;
-                      const textSnippet = linkTitle.trim()
-                        ? `🔗 ${linkTitle.trim()}\n${normalized}`
-                        : `🔗 ${normalized}`;
-                      insertIntoDraft(textSnippet, true);
-                      setLinkTitle('');
-                      setLinkUrl('');
-                      setShowAttachMenu(false);
-                      setAttachPanelView('grid');
-                    }}
-                    style={{ backgroundColor: accentHex }}
-                    className="w-full py-2 rounded-xl border-2 border-[#0E2954] font-extrabold text-[#0E2954] cursor-pointer disabled:opacity-45"
-                  >
-                    Добавить ссылку
-                  </button>
+                  <div className="flex items-center gap-2 pt-1">
+                    <button
+                      type="button"
+                      disabled={!linkUrl.trim()}
+                      onClick={() => {
+                        const rawUrl = linkUrl.trim();
+                        if (!rawUrl) return;
+                        const normalized = /^https?:\/\//i.test(rawUrl)
+                          ? rawUrl
+                          : `https://${rawUrl}`;
+                        const safe = sanitizeSafeHttpUrl(normalized);
+                        if (!safe) return;
+                        const textSnippet = linkTitle.trim()
+                          ? `🔗 ${linkTitle.trim()}\n${safe}`
+                          : `🔗 ${safe}`;
+                        insertIntoDraft(textSnippet, true);
+                        setLinkTitle('');
+                        setLinkUrl('');
+                        setShowAttachMenu(false);
+                        setAttachPanelView('grid');
+                      }}
+                      className="flex-1 py-2 rounded-xl border-2 border-[#0E2954]/25 bg-white dark:bg-slate-800 font-extrabold text-[#0E2954] dark:text-slate-100 cursor-pointer disabled:opacity-45"
+                    >
+                      В текст
+                    </button>
+                    {!editingTarget && (
+                      <button
+                        type="button"
+                        disabled={!linkUrl.trim()}
+                        onClick={() => {
+                          const rawUrl = linkUrl.trim();
+                          if (!rawUrl) return;
+                          const normalized = /^https?:\/\//i.test(rawUrl)
+                            ? rawUrl
+                            : `https://${rawUrl}`;
+                          const safe = sanitizeSafeHttpUrl(normalized);
+                          if (!safe) return;
+                          const textSnippet = linkTitle.trim()
+                            ? `🔗 ${linkTitle.trim()}\n${safe}`
+                            : `🔗 ${safe}`;
+                          setLinkTitle('');
+                          setLinkUrl('');
+                          setShowAttachMenu(false);
+                          setAttachPanelView('grid');
+                          void sendPayload(textSnippet);
+                        }}
+                        style={{ backgroundColor: accentHex }}
+                        className="flex-1 py-2 rounded-xl border-2 border-[#0E2954] font-extrabold text-[#0E2954] cursor-pointer disabled:opacity-45"
+                      >
+                        Отправить
+                      </button>
+                    )}
+                  </div>
                 </div>
               )}
 
@@ -4024,24 +5158,43 @@ const ChatViewInner: React.FC<ChatViewProps> = ({
                     placeholder="О чём напомнить?"
                     className="w-full px-3 py-2 rounded-xl border-2 border-[#DCE8F5] dark:border-slate-700 bg-white dark:bg-slate-800 text-[#0E2954] dark:text-white focus:outline-none focus:border-[#1D4ED8]"
                   />
-                  <button
-                    type="button"
-                    disabled={!reminderNote.trim()}
-                    onClick={() => {
-                      if (!reminderNote.trim()) return;
-                      insertIntoDraft(
-                        `⏰ Напоминание (${reminderTimeLabel}): ${reminderNote.trim()}`,
-                        true
-                      );
-                      setReminderNote('');
-                      setShowAttachMenu(false);
-                      setAttachPanelView('grid');
-                    }}
-                    style={{ backgroundColor: accentHex }}
-                    className="w-full py-2 rounded-xl border-2 border-[#0E2954] font-extrabold text-[#0E2954] cursor-pointer disabled:opacity-45"
-                  >
-                    Вставить напоминание
-                  </button>
+                  <div className="flex items-center gap-2 pt-1">
+                    <button
+                      type="button"
+                      disabled={!reminderNote.trim()}
+                      onClick={() => {
+                        if (!reminderNote.trim()) return;
+                        insertIntoDraft(
+                          `⏰ Напоминание (${reminderTimeLabel}): ${reminderNote.trim()}`,
+                          true
+                        );
+                        setReminderNote('');
+                        setShowAttachMenu(false);
+                        setAttachPanelView('grid');
+                      }}
+                      className="flex-1 py-2 rounded-xl border-2 border-[#0E2954]/25 bg-white dark:bg-slate-800 font-extrabold text-[#0E2954] dark:text-slate-100 cursor-pointer disabled:opacity-45"
+                    >
+                      В текст
+                    </button>
+                    {!editingTarget && (
+                      <button
+                        type="button"
+                        disabled={!reminderNote.trim()}
+                        onClick={() => {
+                          if (!reminderNote.trim()) return;
+                          const payload = `⏰ Напоминание (${reminderTimeLabel}): ${reminderNote.trim()}`;
+                          setReminderNote('');
+                          setShowAttachMenu(false);
+                          setAttachPanelView('grid');
+                          void sendPayload(payload);
+                        }}
+                        style={{ backgroundColor: accentHex }}
+                        className="flex-1 py-2 rounded-xl border-2 border-[#0E2954] font-extrabold text-[#0E2954] cursor-pointer disabled:opacity-45"
+                      >
+                        Отправить
+                      </button>
+                    )}
+                  </div>
                 </div>
               )}
 
@@ -4078,53 +5231,228 @@ const ChatViewInner: React.FC<ChatViewProps> = ({
               )}
 
               {attachPanelView === 'subject' && (
-                <div className="p-3 overflow-y-auto">
+                <div className="p-3.5 overflow-y-auto space-y-2.5 text-xs">
                   <div className="flex flex-wrap gap-1.5">
                     {chatSubjects.map((subj) => (
                       <button
                         key={subj}
                         type="button"
-                        onClick={() => {
-                          insertIntoDraft(`📚 [${subj}]: `, true);
-                          setShowAttachMenu(false);
-                          setAttachPanelView('grid');
-                        }}
-                        className="px-3 py-1.5 rounded-xl bg-white dark:bg-slate-800 border border-[#DCE8F5] dark:border-slate-700 hover:border-[#0E2954] hover:bg-[#FFE135]/40 text-xs font-bold text-[#0E2954] dark:text-slate-100 cursor-pointer transition-colors"
+                        onClick={() => setSelectedQuickSubject(subj)}
+                        style={
+                          selectedQuickSubject === subj
+                            ? { backgroundColor: accentHex }
+                            : undefined
+                        }
+                        className={`px-2.5 py-1.5 rounded-xl border text-xs font-bold cursor-pointer transition-colors ${
+                          selectedQuickSubject === subj
+                            ? 'border-[#0E2954] text-[#0E2954]'
+                            : 'bg-white dark:bg-slate-800 border-[#DCE8F5] dark:border-slate-700 hover:border-[#0E2954] text-[#0E2954] dark:text-slate-100'
+                        }`}
                       >
-                        📚 {subj}
+                        {subj}
                       </button>
                     ))}
+                  </div>
+                  <input
+                    type="text"
+                    value={subjectQuickText}
+                    onChange={(e) => setSubjectQuickText(e.target.value)}
+                    placeholder={`Сообщение по предмету «${selectedQuickSubject}»...`}
+                    className="w-full px-3 py-2 rounded-xl border-2 border-[#DCE8F5] dark:border-slate-700 bg-white dark:bg-slate-800 text-[#0E2954] dark:text-white focus:outline-none focus:border-[#1D4ED8]"
+                  />
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const snippet = subjectQuickText.trim()
+                          ? `📚 [${selectedQuickSubject}]: ${subjectQuickText.trim()}`
+                          : `📚 [${selectedQuickSubject}]: `;
+                        insertIntoDraft(snippet, true);
+                        setSubjectQuickText('');
+                        setShowAttachMenu(false);
+                        setAttachPanelView('grid');
+                      }}
+                      className="flex-1 py-2 rounded-xl border-2 border-[#0E2954]/25 bg-white dark:bg-slate-800 font-extrabold text-[#0E2954] dark:text-slate-100 cursor-pointer"
+                    >
+                      В текст
+                    </button>
+                    {!editingTarget && (
+                      <button
+                        type="button"
+                        disabled={!subjectQuickText.trim()}
+                        onClick={() => {
+                          if (!subjectQuickText.trim()) return;
+                          const payload = `📚 [${selectedQuickSubject}]: ${subjectQuickText.trim()}`;
+                          setSubjectQuickText('');
+                          setShowAttachMenu(false);
+                          setAttachPanelView('grid');
+                          void sendPayload(payload);
+                        }}
+                        style={{ backgroundColor: accentHex }}
+                        className="flex-1 py-2 rounded-xl border-2 border-[#0E2954] font-extrabold text-[#0E2954] cursor-pointer disabled:opacity-45"
+                      >
+                        Отправить
+                      </button>
+                    )}
                   </div>
                 </div>
               )}
 
               {attachPanelView === 'quote' && (
-                <div className="p-3 overflow-y-auto space-y-1.5">
-                  {[
-                    { label: '❗ Важно: ', desc: 'Выделить важное сообщение' },
-                    { label: '❓ Вопрос: ', desc: 'Задать вопрос по уроку' },
-                    { label: '💡 Идея: ', desc: 'Поделиться предложением' },
-                    { label: '📌 Напоминаю: ', desc: 'Обратить внимание класса' },
-                    { label: '❝ Цитата: ', desc: 'Оформить цитату' },
-                  ].map((fmt) => (
+                <div className="p-3.5 overflow-y-auto space-y-2.5 text-xs">
+                  <div className="flex flex-wrap gap-1.5">
+                    {(
+                      [
+                        { key: '❗ Важно: ', label: 'Важно', cls: 'border-rose-300 text-rose-700 dark:text-rose-300' },
+                        { key: '❓ Вопрос: ', label: 'Вопрос', cls: 'border-sky-300 text-sky-700 dark:text-sky-300' },
+                        { key: '💡 Идея: ', label: 'Идея', cls: 'border-amber-300 text-amber-700 dark:text-amber-300' },
+                        { key: '📌 Напоминаю: ', label: 'Напоминаю', cls: 'border-violet-300 text-violet-700 dark:text-violet-300' },
+                        { key: '❝ Цитата: ', label: 'Цитата', cls: 'border-slate-300 text-[#0E2954] dark:text-slate-200' },
+                      ] as const
+                    ).map((fmt) => (
+                      <button
+                        key={fmt.key}
+                        type="button"
+                        onClick={() => setSelectedCalloutKind(fmt.key)}
+                        style={
+                          selectedCalloutKind === fmt.key
+                            ? { backgroundColor: accentHex }
+                            : undefined
+                        }
+                        className={`px-2.5 py-1.5 rounded-xl border-2 font-extrabold cursor-pointer transition-colors ${
+                          selectedCalloutKind === fmt.key
+                            ? 'border-[#0E2954] text-[#0E2954]'
+                            : `bg-white dark:bg-slate-800 ${fmt.cls}`
+                        }`}
+                      >
+                        {fmt.label}
+                      </button>
+                    ))}
+                  </div>
+                  <textarea
+                    rows={2}
+                    value={calloutQuickText}
+                    onChange={(e) => setCalloutQuickText(e.target.value)}
+                    placeholder="Текст выделенного блока..."
+                    className="w-full px-3 py-2 rounded-xl border-2 border-[#DCE8F5] dark:border-slate-700 bg-white dark:bg-slate-800 text-[#0E2954] dark:text-white focus:outline-none focus:border-[#1D4ED8] resize-none"
+                  />
+                  <div className="flex items-center gap-2">
                     <button
-                      key={fmt.label}
                       type="button"
                       onClick={() => {
-                        insertIntoDraft(fmt.label, true);
+                        const snippet = calloutQuickText.trim()
+                          ? `${selectedCalloutKind}${calloutQuickText.trim()}`
+                          : selectedCalloutKind;
+                        insertIntoDraft(snippet, true);
+                        setCalloutQuickText('');
                         setShowAttachMenu(false);
                         setAttachPanelView('grid');
                       }}
-                      className="w-full flex items-center justify-between gap-2 px-3 py-2 rounded-xl bg-white dark:bg-slate-800 border border-[#DCE8F5] dark:border-slate-700 hover:border-[#0E2954] text-left cursor-pointer"
+                      className="flex-1 py-2 rounded-xl border-2 border-[#0E2954]/25 bg-white dark:bg-slate-800 font-extrabold text-[#0E2954] dark:text-slate-100 cursor-pointer"
                     >
-                      <span className="text-xs font-extrabold text-[#0E2954] dark:text-slate-100">
-                        {fmt.label}
-                      </span>
-                      <span className="text-[11px] text-slate-500 dark:text-slate-400">
-                        {fmt.desc}
-                      </span>
+                      В текст
                     </button>
-                  ))}
+                    {!editingTarget && (
+                      <button
+                        type="button"
+                        disabled={!calloutQuickText.trim()}
+                        onClick={() => {
+                          if (!calloutQuickText.trim()) return;
+                          const payload = `${selectedCalloutKind}${calloutQuickText.trim()}`;
+                          setCalloutQuickText('');
+                          setShowAttachMenu(false);
+                          setAttachPanelView('grid');
+                          void sendPayload(payload);
+                        }}
+                        style={{ backgroundColor: accentHex }}
+                        className="flex-1 py-2 rounded-xl border-2 border-[#0E2954] font-extrabold text-[#0E2954] cursor-pointer disabled:opacity-45"
+                      >
+                        Отправить
+                      </button>
+                    )}
+                  </div>
+                </div>
+              )}
+
+              {attachPanelView === 'hw' && (
+                <div className="p-3.5 overflow-y-auto space-y-2.5 text-xs">
+                  <div className="flex flex-wrap gap-1.5">
+                    {chatSubjects.slice(0, 6).map((subj) => (
+                      <button
+                        key={subj}
+                        type="button"
+                        onClick={() => setHwSubject(subj)}
+                        style={
+                          hwSubject === subj
+                            ? { backgroundColor: accentHex }
+                            : undefined
+                        }
+                        className={`px-2 py-1 rounded-lg border font-bold cursor-pointer ${
+                          hwSubject === subj
+                            ? 'border-[#0E2954] text-[#0E2954]'
+                            : 'bg-white dark:bg-slate-800 border-[#DCE8F5] dark:border-slate-700 text-[#0E2954] dark:text-slate-200'
+                        }`}
+                      >
+                        {subj}
+                      </button>
+                    ))}
+                  </div>
+                  <input
+                    type="text"
+                    value={hwSubject}
+                    onChange={(e) => setHwSubject(e.target.value)}
+                    placeholder="Предмет..."
+                    className="w-full px-3 py-1.5 rounded-xl border border-[#DCE8F5] dark:border-slate-700 bg-white dark:bg-slate-800 font-bold text-[#0E2954] dark:text-white focus:outline-none focus:border-[#1D4ED8]"
+                  />
+                  <textarea
+                    rows={2}
+                    value={hwTask}
+                    onChange={(e) => setHwTask(e.target.value)}
+                    placeholder="Что нужно сделать (страница, упражнение)..."
+                    className="w-full px-3 py-2 rounded-xl border-2 border-[#DCE8F5] dark:border-slate-700 bg-white dark:bg-slate-800 text-[#0E2954] dark:text-white focus:outline-none focus:border-[#1D4ED8] resize-none"
+                  />
+                  <input
+                    type="text"
+                    value={hwDeadline}
+                    onChange={(e) => setHwDeadline(e.target.value)}
+                    placeholder="Срок (напр.: До пятницы)"
+                    className="w-full px-3 py-1.5 rounded-xl border border-[#DCE8F5] dark:border-slate-700 bg-white dark:bg-slate-800 text-[#0E2954] dark:text-white focus:outline-none focus:border-[#1D4ED8]"
+                  />
+                  <div className="flex items-center gap-2 pt-0.5">
+                    <button
+                      type="button"
+                      disabled={!hwTask.trim()}
+                      onClick={() => {
+                        if (!hwTask.trim()) return;
+                        const payload = `📝 Домашнее задание\n📚 Предмет: ${hwSubject.trim() || 'Урок'}\n📌 Задание: ${hwTask.trim()}\n⏰ Срок: ${hwDeadline.trim() || 'К следующему уроку'}`;
+                        insertIntoDraft(payload, true);
+                        setHwTask('');
+                        setShowAttachMenu(false);
+                        setAttachPanelView('grid');
+                      }}
+                      className="flex-1 py-2 rounded-xl border-2 border-[#0E2954]/25 bg-white dark:bg-slate-800 font-extrabold text-[#0E2954] dark:text-slate-100 cursor-pointer disabled:opacity-45"
+                    >
+                      В текст
+                    </button>
+                    {!editingTarget && (
+                      <button
+                        type="button"
+                        disabled={!hwTask.trim()}
+                        onClick={() => {
+                          if (!hwTask.trim()) return;
+                          const payload = `📝 Домашнее задание\n📚 Предмет: ${hwSubject.trim() || 'Урок'}\n📌 Задание: ${hwTask.trim()}\n⏰ Срок: ${hwDeadline.trim() || 'К следующему уроку'}`;
+                          setHwTask('');
+                          setShowAttachMenu(false);
+                          setAttachPanelView('grid');
+                          void sendPayload(payload);
+                        }}
+                        style={{ backgroundColor: accentHex }}
+                        className="flex-1 py-2 rounded-xl border-2 border-[#0E2954] font-extrabold text-[#0E2954] cursor-pointer disabled:opacity-45"
+                      >
+                        Отправить ДЗ
+                      </button>
+                    )}
+                  </div>
                 </div>
               )}
             </motion.div>
@@ -4440,10 +5768,11 @@ const ChatViewInner: React.FC<ChatViewProps> = ({
               onSubmit={handleSendMessage}
               className="flex items-end gap-2"
             >
+              {cs.showPaperclipButton && (
               <motion.button
                 type="button"
-                whileHover={shouldAnimate ? { scale: 1.08 } : undefined}
-                whileTap={shouldAnimate ? { scale: 0.9 } : undefined}
+                whileHover={shouldAnimate ? { scale: 1.1, rotate: -14 } : undefined}
+                whileTap={shouldAnimate ? { scale: 0.86 } : undefined}
                 onClick={() => {
                   setShowEmojiPicker(false);
                   setShowAttachMenu((v) => {
@@ -4461,16 +5790,28 @@ const ChatViewInner: React.FC<ChatViewProps> = ({
                     : 'bg-white dark:bg-slate-800 border-[#DCE8F5] dark:border-slate-700 text-[#475569] dark:text-slate-300 hover:border-[#1D4ED8] hover:text-[#1D4ED8]'
                 }`}
               >
-                <Paperclip className="w-5 h-5" />
+                <motion.span
+                  animate={shouldAnimate ? { rotate: showAttachMenu ? 45 : 0 } : undefined}
+                  transition={SPRING_UI}
+                  className="inline-flex"
+                >
+                  <Paperclip className="w-5 h-5" />
+                </motion.span>
                 {(pendingImage || scheduledDraft) && (
-                  <span className="absolute -top-1 -right-1 w-3 h-3 rounded-full bg-[#1D4ED8] border-2 border-white dark:border-slate-900" />
+                  <motion.span
+                    animate={shouldAnimate ? { scale: [1, 1.3, 1] } : undefined}
+                    transition={{ duration: 1.4, repeat: Infinity }}
+                    className="absolute -top-1 -right-1 w-3 h-3 rounded-full bg-[#1D4ED8] border-2 border-white dark:border-slate-900"
+                  />
                 )}
               </motion.button>
+              )}
 
+              {cs.showEmojiButton && (
               <motion.button
                 type="button"
-                whileHover={shouldAnimate ? { scale: 1.08 } : undefined}
-                whileTap={shouldAnimate ? { scale: 0.9 } : undefined}
+                whileHover={shouldAnimate ? { scale: 1.1, rotate: 12 } : undefined}
+                whileTap={shouldAnimate ? { scale: 0.86 } : undefined}
                 onClick={() => {
                   setShowAttachMenu(false);
                   setShowEmojiPicker((v) => !v);
@@ -4484,12 +5825,23 @@ const ChatViewInner: React.FC<ChatViewProps> = ({
                     : 'bg-white dark:bg-slate-800 border-[#DCE8F5] dark:border-slate-700 text-[#475569] dark:text-slate-300 hover:border-[#1D4ED8] hover:text-[#1D4ED8]'
                 }`}
               >
-                <Smile className="w-5 h-5" />
+                <motion.span
+                  animate={
+                    shouldAnimate
+                      ? { rotate: showEmojiPicker ? 20 : 0, scale: showEmojiPicker ? 1.12 : 1 }
+                      : undefined
+                  }
+                  transition={SPRING_UI}
+                  className="inline-flex"
+                >
+                  <Smile className="w-5 h-5" />
+                </motion.span>
               </motion.button>
+              )}
 
               <textarea
                 ref={textareaRef}
-                rows={1}
+                rows={cs.composerHeight === 'tall' ? 2 : 1}
                 value={draftText}
                 onChange={(e) => setDraftText(e.target.value)}
                 onPaste={(e) => {
@@ -4505,7 +5857,7 @@ const ChatViewInner: React.FC<ChatViewProps> = ({
                   }
                 }}
                 onKeyDown={(e) => {
-                  if (e.key === 'Enter' && !e.shiftKey) {
+                  if (cs.enterToSend && e.key === 'Enter' && !e.shiftKey) {
                     e.preventDefault();
                     handleSendMessage();
                   }
@@ -4517,7 +5869,13 @@ const ChatViewInner: React.FC<ChatViewProps> = ({
                     ? 'Измените текст сообщения...'
                     : placeholderText
                 }
-                className="flex-1 min-h-[42px] max-h-[120px] px-4 py-2.5 text-[14px] rounded-2xl bg-white dark:bg-slate-800/95 border-2 border-[#DCE8F5] dark:border-slate-700 text-[#0E2954] dark:text-slate-100 placeholder:text-slate-400 resize-none focus:outline-none focus:border-[#1D4ED8] dark:focus:border-sky-400 transition-colors"
+                className={`flex-1 ${
+                  cs.composerHeight === 'compact'
+                    ? 'min-h-[36px] py-1.5'
+                    : cs.composerHeight === 'tall'
+                      ? 'min-h-[60px] py-3'
+                      : 'min-h-[42px] py-2.5'
+                } max-h-[120px] px-4 ${chatFontSizeCls} rounded-2xl bg-white dark:bg-slate-800/95 border-2 border-[#DCE8F5] dark:border-slate-700 text-[#0E2954] dark:text-slate-100 placeholder:text-slate-400 resize-none focus:outline-none focus:border-[#1D4ED8] dark:focus:border-sky-400 transition-colors`}
               />
 
               <AnimatePresence mode="popLayout" initial={false}>
@@ -4534,19 +5892,27 @@ const ChatViewInner: React.FC<ChatViewProps> = ({
                     style={{ backgroundColor: accentHex }}
                     initial={
                       shouldAnimate
-                        ? { scale: 0.45, rotate: -28, opacity: 0 }
+                        ? { scale: 0.4, rotate: -38, opacity: 0 }
                         : false
                     }
                     animate={{ scale: 1, rotate: 0, opacity: 1 }}
                     exit={
                       shouldAnimate
-                        ? { scale: 0.45, rotate: 20, opacity: 0 }
+                        ? { scale: 0.4, rotate: 30, opacity: 0 }
                         : undefined
                     }
-                    whileHover={shouldAnimate ? { scale: 1.07 } : undefined}
-                    whileTap={shouldAnimate ? { scale: 0.88 } : undefined}
+                    whileHover={
+                      shouldAnimate
+                        ? { scale: 1.12, rotate: -8, y: -2 }
+                        : undefined
+                    }
+                    whileTap={
+                      shouldAnimate
+                        ? { scale: 0.84, rotate: 12 }
+                        : undefined
+                    }
                     transition={SPRING_UI}
-                    className="w-[44px] h-[44px] rounded-full border-2 border-[#0E2954] dark:border-amber-300 text-[#0E2954] flex items-center justify-center shrink-0 cursor-pointer hover:brightness-95 disabled:opacity-50 shadow-xs"
+                    className="w-[44px] h-[44px] rounded-full border-2 border-[#0E2954] dark:border-amber-300 text-[#0E2954] flex items-center justify-center shrink-0 cursor-pointer hover:brightness-95 disabled:opacity-50 shadow-sm"
                   >
                     {editingTarget ? (
                       <Check className="w-5 h-5" />
@@ -4585,6 +5951,7 @@ const ChatViewInner: React.FC<ChatViewProps> = ({
             </motion.form>
           )}
         </AnimatePresence>
+        {shouldAnimate && cs.sendBurst && <SendCelebrationBurst burstKey={sendBurstKey} />}
         </div>
       </div>
     );
@@ -4605,6 +5972,11 @@ const ChatViewInner: React.FC<ChatViewProps> = ({
     threadAccountId?: string,
     ustazRecipientName?: string
   ) => {
+    const targetStaffKey = ustazProfile
+      ? normalizeStaffBaseName(ustazProfile.displayName)
+      : normalizeStaffBaseName(
+          ustazRecipientName || selectedUstazRecipient || DEFAULT_USTAZ_NAME
+        );
     const dmTargetId = ustazProfile
       ? threadAccountId || selectedThreadAccountId || 'none'
       : studentSession?.accountId || 'guest';
@@ -4613,7 +5985,7 @@ const ChatViewInner: React.FC<ChatViewProps> = ({
         ? 'general'
         : tab === 'broadcast'
           ? 'broadcast'
-          : `direct_${dmTargetId}`;
+          : `direct_${dmTargetId}__${targetStaffKey}`;
     const prevCutoff = lastSeenByChannel[targetChannelKey] ?? 0;
 
     let unreadHere = 0;
@@ -4635,13 +6007,12 @@ const ChatViewInner: React.FC<ChatViewProps> = ({
           ? broadcasts[broadcasts.length - 1].createdAtMs
           : 0;
     } else if (!ustazProfile && studentSession) {
-      unreadHere = directMessages.filter(
-        (m) => m.createdAtMs > prevCutoff && m.senderRole === 'ustaz'
-      ).length;
-      latestHere =
-        directMessages.length > 0
-          ? directMessages[directMessages.length - 1].createdAtMs
-          : 0;
+      const th = studentThreadByStaffKey.get(targetStaffKey);
+      if (th?.unreadForStudent) {
+        unreadHere = 1;
+        void markThreadRead(th.threadId, 'student');
+      }
+      if (th?.updatedAtMs) latestHere = th.updatedAtMs;
     } else if (ustazProfile && threadAccountId) {
       const th = studentThreads.find((t) => t.studentUid === threadAccountId);
       if (th?.unreadForUstaz || manualUnreadDm[threadAccountId]) {
@@ -4692,25 +6063,40 @@ const ChatViewInner: React.FC<ChatViewProps> = ({
     >
       {/* Full-Screen Messenger Shell (Full-Screen Chat Selector <-> 100% Full-Screen Open Chat) */}
       <div className="flex-1 min-h-0 flex overflow-hidden relative">
+        <AnimatePresence mode="wait">
         {/* 1. FULL-SCREEN CHAT SELECTOR (Original Atfal Styling + Short Clean Title) */}
         {(!hasSelectedChat || !mobileShowFeed) && (
-        <aside className="w-full h-full flex-1 min-h-0 flex flex-col bg-[#FFFDF5]/98 dark:bg-[#0E182B] z-20 overflow-hidden">
+        <motion.aside
+          key="chat-selector-screen"
+          initial={shouldAnimate ? { opacity: 0, x: -24, scale: 0.99 } : false}
+          animate={{ opacity: 1, x: 0, scale: 1 }}
+          exit={shouldAnimate ? { opacity: 0, x: -24, scale: 0.985 } : undefined}
+          transition={SPRING_UI}
+          className="w-full h-full flex-1 min-h-0 flex flex-col bg-[#FFFDF5]/98 dark:bg-[#0E182B] z-20 overflow-hidden"
+        >
           {/* Atfal Logo Brand Header (short title so full name always shows cleanly) */}
           <div className="px-4 sm:px-6 py-3 border-b-[2.5px] border-[#0E2954]/80 dark:border-slate-800 bg-gradient-to-b from-[#BCE8FC] via-[#E5F6FE] to-[#BCE8FC] dark:from-[#122645] dark:via-[#162C4E] dark:to-[#10203B] shrink-0">
             <div className="max-w-3xl mx-auto flex items-center justify-between gap-2">
               <div className="flex items-center gap-2 min-w-0">
-                <AtfalLogoEmblem size="sm" />
+                <motion.div
+                  animate={shouldAnimate ? { y: [0, -3, 0], rotate: [0, -3, 3, 0] } : undefined}
+                  transition={{ duration: 4.5, repeat: Infinity, ease: 'easeInOut' }}
+                >
+                  <AtfalLogoEmblem size="sm" />
+                </motion.div>
                 <span className="font-display font-black text-base sm:text-xl tracking-tight text-[#0E2954] dark:text-white whitespace-nowrap">
                   Чаты
                 </span>
-                <span
+                <motion.span
+                  animate={shouldAnimate ? { rotate: [-2.5, 2.5, -2.5] } : undefined}
+                  transition={{ duration: 3.4, repeat: Infinity, ease: 'easeInOut' }}
                   style={{ backgroundColor: accentHex }}
                   className="inline-flex items-center justify-center rounded-full border-2 border-[#0E2954] dark:border-amber-300 p-0.5 shrink-0 shadow-2xs"
                 >
                   <span className="border border-dashed border-[#D97706]/80 rounded-full px-1.5 py-0 font-display font-black text-[11px] leading-tight text-[#0E2954]">
                     {className}
                   </span>
-                </span>
+                </motion.span>
               </div>
               <span className="text-[11px] sm:text-xs font-extrabold text-[#1D4ED8] dark:text-sky-300 whitespace-nowrap shrink-0">
                 {schoolName}
@@ -4721,36 +6107,66 @@ const ChatViewInner: React.FC<ChatViewProps> = ({
           <div className="flex-1 min-h-0 overflow-y-auto">
             <div className="max-w-3xl mx-auto w-full flex flex-col">
               {/* Account Status Card */}
-              <div className="px-4 sm:px-6 pt-4 pb-2.5">
+              <motion.div
+                initial={shouldAnimate ? { opacity: 0, y: 10 } : false}
+                animate={{ opacity: 1, y: 0 }}
+                transition={{ ...SPRING_UI, delay: 0.04 }}
+                className="px-4 sm:px-6 pt-4 pb-2.5"
+              >
                 {ustazProfile ? (
-                  <div className="p-3 rounded-2xl bg-gradient-to-b from-[#E5F6FE] to-[#FFFDF5] dark:from-slate-800 dark:to-slate-800/90 border-2 border-[#1D4ED8]/50 dark:border-slate-700 flex items-center justify-between gap-2">
-                    <div className="flex items-center gap-2.5 min-w-0">
-                      <div className="w-9 h-9 rounded-full bg-[#1D4ED8] border-2 border-[#0E2954] text-white text-xs font-black flex items-center justify-center shrink-0">
-                        {getInitials(ustazProfile.displayName)}
+                  (() => {
+                    const selfMeta = getStaffProfileMeta(ustazProfile.displayName);
+                    return (
+                      <div className="p-3 rounded-2xl bg-gradient-to-b from-[#E5F6FE] to-[#FFFDF5] dark:from-slate-800 dark:to-slate-800/90 border-2 border-[#1D4ED8]/50 dark:border-slate-700 flex items-center justify-between gap-2">
+                        <button
+                          type="button"
+                          onClick={() => openStaffCard(ustazProfile.displayName, false)}
+                          className="flex items-center gap-2.5 min-w-0 text-left cursor-pointer group"
+                        >
+                          <div
+                            className={`w-9 h-9 rounded-full border-2 border-[#0E2954] text-xs font-black flex items-center justify-center shrink-0 transition-transform group-hover:scale-105 ${getAvatarBg(
+                              ustazProfile.displayName,
+                              true,
+                              selfMeta.role
+                            )}`}
+                          >
+                            {getInitials(ustazProfile.displayName)}
+                          </div>
+                          <div className="min-w-0">
+                            <div className="text-xs font-extrabold truncate text-[#0E2954] dark:text-white">
+                              {selfMeta.shortDisplayName}
+                            </div>
+                            <div className="text-[11px] font-semibold text-[#1D4ED8] dark:text-sky-300 truncate">
+                              {selfMeta.roleLabel}
+                              {selfMeta.subject ? ` · ${selfMeta.subject}` : ''}
+                            </div>
+                          </div>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={handleExitUstazMode}
+                          title="Выйти"
+                          className="p-2 rounded-xl text-slate-600 hover:text-rose-600 hover:bg-white dark:hover:bg-slate-700 cursor-pointer shrink-0"
+                        >
+                          <LogOut className="w-4 h-4" />
+                        </button>
                       </div>
-                      <div className="min-w-0">
-                        <div className="text-xs font-extrabold truncate">
-                          {ustazProfile.displayName}
-                        </div>
-                        <div className="text-[11px] font-semibold text-[#1D4ED8] dark:text-sky-300">
-                          Устаз / Сотрудник
-                        </div>
-                      </div>
-                    </div>
-                    <button
-                      type="button"
-                      onClick={handleExitUstazMode}
-                      title="Выйти из режима устаза"
-                      className="p-2 rounded-xl text-slate-600 hover:text-rose-600 hover:bg-white dark:hover:bg-slate-700 cursor-pointer shrink-0"
-                    >
-                      <LogOut className="w-4 h-4" />
-                    </button>
-                  </div>
+                    );
+                  })()
                 ) : studentSession ? (
                   <div className="p-3 rounded-2xl bg-gradient-to-b from-[#E5F6FE] to-[#FFFDF5] dark:from-slate-800 dark:to-slate-800/90 border-2 border-[#0E2954]/30 dark:border-slate-700 flex items-center justify-between gap-2">
-                    <div className="flex items-center gap-2.5 min-w-0">
+                    <button
+                      type="button"
+                      onClick={() =>
+                        openStudentCard(
+                          studentSession.studentName,
+                          studentSession.accountId
+                        )
+                      }
+                      className="flex items-center gap-2.5 min-w-0 text-left cursor-pointer group"
+                    >
                       <div
-                        className={`w-9 h-9 rounded-full border-2 border-[#0E2954]/80 text-xs font-black flex items-center justify-center shrink-0 ${getAvatarBg(
+                        className={`w-9 h-9 rounded-full border-2 border-[#0E2954]/80 text-xs font-black flex items-center justify-center shrink-0 transition-transform group-hover:scale-105 ${getAvatarBg(
                           studentSession.accountId,
                           false
                         )}`}
@@ -4765,7 +6181,7 @@ const ChatViewInner: React.FC<ChatViewProps> = ({
                           Ученик {className}
                         </div>
                       </div>
-                    </div>
+                    </button>
                     <div className="flex items-center gap-0.5 shrink-0">
                       <button
                         type="button"
@@ -4813,7 +6229,7 @@ const ChatViewInner: React.FC<ChatViewProps> = ({
                     </div>
                   </div>
                 )}
-              </div>
+              </motion.div>
 
               {/* Search Conversations */}
               <div className="px-4 sm:px-6 pb-3">
@@ -4907,8 +6323,13 @@ const ChatViewInner: React.FC<ChatViewProps> = ({
 
                 {/* Channel 1: General */}
                 {showGeneralInSidebar && (!showOnlyUnreadChats || generalUnreadCount > 0) && (
-                  <button
+                  <motion.button
                     type="button"
+                    initial={shouldAnimate ? { opacity: 0, y: 12, scale: 0.98 } : false}
+                    animate={{ opacity: 1, y: 0, scale: 1 }}
+                    whileHover={shouldAnimate ? { x: 4, scale: 1.008 } : undefined}
+                    whileTap={shouldAnimate ? { scale: 0.98 } : undefined}
+                    transition={{ ...SPRING_UI, delay: 0.05 }}
                     onClick={() => selectConversation('general')}
                     className={`relative w-full text-left px-3 py-2.5 rounded-2xl flex items-center gap-3 cursor-pointer transition-colors border-2 ${
                       generalUnreadCount > 0
@@ -4946,15 +6367,27 @@ const ChatViewInner: React.FC<ChatViewProps> = ({
                                   ? '📷 Фото'
                                   : lastGeneral.audioDataUrl && !lastGeneral.text
                                     ? '🎤 Голосовое'
-                                    : parseReplyQuotedText(lastGeneral.text).body ||
-                                      lastGeneral.text
+                                    : parseStickerIdFromText(lastGeneral.text)
+                                      ? `🎨 ${
+                                          SCHOOL_STICKER_MAP.get(
+                                            parseStickerIdFromText(
+                                              lastGeneral.text
+                                            )!
+                                          )?.label.replace('\n', ' ') || 'Стикер'
+                                        }`
+                                      : parseReplyQuotedText(lastGeneral.text)
+                                          .body || lastGeneral.text
                               }`
                             : 'Чат класса и устазов'}
                         </span>
                         {generalUnreadCount > 0 ? (
-                          <span className="min-w-[20px] px-1.5 py-0.5 rounded-full bg-[#1D4ED8] text-white text-[10px] font-mono-tabular font-black text-center shrink-0 shadow-2xs">
+                          <motion.span
+                            animate={shouldAnimate ? { scale: [1, 1.12, 1] } : undefined}
+                            transition={{ duration: 1.8, repeat: Infinity, ease: 'easeInOut' }}
+                            className="min-w-[20px] px-1.5 py-0.5 rounded-full bg-[#1D4ED8] text-white text-[10px] font-mono-tabular font-black text-center shrink-0 shadow-2xs"
+                          >
                             {generalUnreadCount}
-                          </span>
+                          </motion.span>
                         ) : generalMessages.length > 0 ? (
                           <span className="px-1.5 py-0.5 rounded-full bg-white/80 dark:bg-slate-700 border border-[#0E2954]/20 text-[10px] font-mono-tabular font-extrabold text-[#64748B] dark:text-slate-300 shrink-0">
                             {generalMessages.length}
@@ -4962,13 +6395,18 @@ const ChatViewInner: React.FC<ChatViewProps> = ({
                         ) : null}
                       </div>
                     </div>
-                  </button>
+                  </motion.button>
                 )}
 
                 {/* Channel 2: Broadcasts */}
                 {showBroadcastInSidebar && (!showOnlyUnreadChats || broadcastUnreadCount > 0) && (
-                  <button
+                  <motion.button
                     type="button"
+                    initial={shouldAnimate ? { opacity: 0, y: 12, scale: 0.98 } : false}
+                    animate={{ opacity: 1, y: 0, scale: 1 }}
+                    whileHover={shouldAnimate ? { x: 4, scale: 1.008 } : undefined}
+                    whileTap={shouldAnimate ? { scale: 0.98 } : undefined}
+                    transition={{ ...SPRING_UI, delay: 0.09 }}
                     onClick={() => selectConversation('broadcast')}
                     className={`relative w-full text-left px-3 py-2.5 rounded-2xl flex items-center gap-3 cursor-pointer transition-colors border-2 ${
                       broadcastUnreadCount > 0
@@ -5005,13 +6443,19 @@ const ChatViewInner: React.FC<ChatViewProps> = ({
                               ? '📷 Фото-объявление'
                               : lastBroadcast.audioDataUrl && !lastBroadcast.text
                                 ? '🎤 Голосовое объявление'
-                                : lastBroadcast.text
+                                : parseStickerIdFromText(lastBroadcast.text)
+                                  ? '🎨 Стикер'
+                                  : lastBroadcast.text
                             : 'Важные новости от устазов'}
                         </span>
                         {broadcastUnreadCount > 0 ? (
-                          <span className="min-w-[20px] px-1.5 py-0.5 rounded-full bg-[#1D4ED8] text-white text-[10px] font-mono-tabular font-black text-center shrink-0 shadow-2xs">
+                          <motion.span
+                            animate={shouldAnimate ? { scale: [1, 1.12, 1] } : undefined}
+                            transition={{ duration: 1.8, repeat: Infinity, ease: 'easeInOut' }}
+                            className="min-w-[20px] px-1.5 py-0.5 rounded-full bg-[#1D4ED8] text-white text-[10px] font-mono-tabular font-black text-center shrink-0 shadow-2xs"
+                          >
                             {broadcastUnreadCount}
-                          </span>
+                          </motion.span>
                         ) : broadcasts.length > 0 ? (
                           <span className="px-1.5 py-0.5 rounded-full bg-white/80 dark:bg-slate-700 border border-[#0E2954]/20 text-[10px] font-mono-tabular font-extrabold text-[#64748B] dark:text-slate-300 shrink-0">
                             {broadcasts.length}
@@ -5019,96 +6463,110 @@ const ChatViewInner: React.FC<ChatViewProps> = ({
                         ) : null}
                       </div>
                     </div>
-                  </button>
+                  </motion.button>
                 )}
 
-                {/* Channel 3: Student 1-on-1 Direct with Ustaz (only for logged-in student) */}
-                {!ustazProfile && studentSession && (
-                  <>
-                    {showDirectUstazInSidebar && (!showOnlyUnreadChats || studentDirectUnreadCount > 0) && (
-                      <button
-                        type="button"
-                        onClick={() => selectConversation('direct')}
-                        className={`relative w-full text-left px-3 py-2.5 rounded-2xl flex items-center gap-3 cursor-pointer transition-colors border-2 ${
-                          studentDirectUnreadCount > 0
-                            ? 'bg-[#E5F6FE]/65 dark:bg-sky-950/35 border-[#1D4ED8]/30 hover:bg-[#E5F6FE]'
-                            : 'border-transparent hover:bg-[#E5F6FE]/50 dark:hover:bg-slate-800/50'
-                        }`}
-                      >
-                        <div
-                          className="relative z-10 w-10 h-10 rounded-full border-2 border-[#0E2954] bg-[#EEF2FF] dark:bg-slate-800 text-[#1D4ED8] dark:text-sky-300 flex items-center justify-center shrink-0"
-                        >
-                          <MessageSquare className="w-4 h-4" />
-                        </div>
-                        <div className="relative z-10 flex-1 min-w-0">
-                          <div className="flex items-center justify-between gap-2">
-                            <span className="text-xs sm:text-sm font-extrabold truncate">
-                              Личка с устазом
-                            </span>
-                            {lastDirect && (
-                              <span className="text-[10px] font-mono-tabular text-[#64748B] dark:text-slate-400 shrink-0">
-                                {formatMessageClock(lastDirect.createdAtMs)}
-                              </span>
-                            )}
-                          </div>
-                          <div className="flex items-center justify-between gap-1.5 mt-0.5">
-                            <span
-                              className={`text-[11.5px] truncate ${
-                                studentDirectUnreadCount > 0
-                                  ? 'font-bold text-[#0E2954] dark:text-slate-100'
-                                  : 'text-[#475569] dark:text-slate-300'
-                              }`}
-                            >
-                              {lastDirect
-                                ? lastDirect.imageDataUrl && !lastDirect.text
-                                  ? '📷 Фото'
-                                  : lastDirect.audioDataUrl && !lastDirect.text
-                                    ? '🎤 Голосовое сообщение'
-                                    : parseReplyQuotedText(lastDirect.text).body ||
-                                      lastDirect.text
-                                : 'Написать лично устазу'}
-                            </span>
-                            {studentDirectUnreadCount > 0 && (
-                              <span className="min-w-[20px] px-1.5 py-0.5 rounded-full bg-[#1D4ED8] text-white text-[10px] font-mono-tabular font-black text-center shrink-0 shadow-2xs">
-                                {studentDirectUnreadCount}
-                              </span>
-                            )}
-                          </div>
-                        </div>
-                      </button>
-                    )}
-
-                    {/* Direct Contact Shortcuts: Any Ustaz / Staff member */}
-                    {!showOnlyUnreadChats && filteredUstazList.length > 0 && (
-                      <div className="pt-2 space-y-1">
-                        <div className="px-2.5 py-1 flex items-center justify-between text-[10.5px] font-extrabold uppercase tracking-wider text-[#64748B] dark:text-slate-400">
-                          <span>Написать устазу · {className}</span>
-                        </div>
-                        {filteredUstazList.map((uName) => (
-                          <button
+                {/* Channel 3: Student 1-on-1 Direct per Staff Member (strictly isolated) */}
+                {!ustazProfile && studentSession && filteredUstazList.length > 0 && (
+                  <div className="pt-2 space-y-1">
+                    <div className="px-2.5 py-1 flex items-center justify-between text-[10.5px] font-extrabold uppercase tracking-wider text-[#64748B] dark:text-slate-400">
+                      <span>Личные чаты · {className}</span>
+                      {studentDirectUnreadCount > 0 && (
+                        <span className="text-rose-600 dark:text-rose-400 font-black">
+                          {studentDirectUnreadCount} непрочитан.
+                        </span>
+                      )}
+                    </div>
+                    {filteredUstazList
+                      .filter((uName) => {
+                        if (!showOnlyUnreadChats) return true;
+                        const th = studentThreadByStaffKey.get(
+                          normalizeStaffBaseName(uName)
+                        );
+                        return Boolean(th?.unreadForStudent);
+                      })
+                      .map((uName, uIdx) => {
+                        const meta = getStaffProfileMeta(uName);
+                        const th = studentThreadByStaffKey.get(meta.baseKey);
+                        const isUnread = Boolean(th?.unreadForStudent);
+                        return (
+                          <motion.button
                             key={uName}
                             type="button"
+                            initial={shouldAnimate ? { opacity: 0, x: -12 } : false}
+                            animate={{ opacity: 1, x: 0 }}
+                            whileHover={shouldAnimate ? { x: 5, scale: 1.01 } : undefined}
+                            whileTap={shouldAnimate ? { scale: 0.98 } : undefined}
+                            transition={{ ...SPRING_UI, delay: Math.min(0.32, 0.1 + uIdx * 0.035) }}
                             onClick={() =>
                               selectConversation('direct', undefined, uName)
                             }
-                            className="relative w-full text-left px-3 py-2 rounded-2xl flex items-center gap-2.5 cursor-pointer transition-colors hover:bg-[#E5F6FE]/50 dark:hover:bg-slate-800/50 border-2 border-transparent"
+                            className={`relative w-full text-left px-3 py-2.5 rounded-2xl flex items-center gap-2.5 cursor-pointer transition-colors border-2 ${
+                              isUnread
+                                ? 'bg-[#E5F6FE]/65 dark:bg-sky-950/35 border-[#1D4ED8]/35 hover:bg-[#E5F6FE]'
+                                : 'border-transparent hover:bg-[#E5F6FE]/50 dark:hover:bg-slate-800/50'
+                            }`}
                           >
-                            <div className="w-8 h-8 rounded-full bg-[#1D4ED8] border border-[#0E2954] text-white text-[10.5px] font-black flex items-center justify-center shrink-0">
+                            <span
+                              role="button"
+                              tabIndex={0}
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                openStaffCard(uName, true);
+                              }}
+                              onKeyDown={(e) => {
+                                if (e.key === 'Enter' || e.key === ' ') {
+                                  e.preventDefault();
+                                  e.stopPropagation();
+                                  openStaffCard(uName, true);
+                                }
+                              }}
+                              title="Открыть карточку"
+                              className={`w-9 h-9 rounded-full border border-[#0E2954] text-[10.5px] font-black flex items-center justify-center shrink-0 hover:scale-105 transition-transform ${getAvatarBg(
+                                uName,
+                                true,
+                                meta.role
+                              )}`}
+                            >
                               {getInitials(uName)}
-                            </div>
+                            </span>
                             <div className="flex-1 min-w-0">
-                              <div className="text-xs font-extrabold truncate text-[#0E2954] dark:text-slate-100">
-                                {uName}
+                              <div className="flex items-center justify-between gap-2">
+                                <div className="text-xs font-extrabold truncate text-[#0E2954] dark:text-slate-100">
+                                  {meta.shortDisplayName}
+                                </div>
+                                {isUnread ? (
+                                  <motion.span
+                                    animate={shouldAnimate ? { scale: [1, 1.1, 1] } : undefined}
+                                    transition={{ duration: 1.8, repeat: Infinity, ease: 'easeInOut' }}
+                                    className="px-2 py-0.5 rounded-full bg-[#1D4ED8] text-white text-[9.5px] font-black shrink-0 shadow-2xs"
+                                  >
+                                    Новое
+                                  </motion.span>
+                                ) : th?.updatedAtMs ? (
+                                  <span className="text-[10px] font-mono-tabular text-[#64748B] dark:text-slate-400 shrink-0">
+                                    {formatMessageClock(th.updatedAtMs)}
+                                  </span>
+                                ) : null}
                               </div>
-                              <div className="text-[10.5px] font-semibold text-[#64748B] dark:text-slate-400 truncate">
-                                {getStaffRoleLabel(uName)} · личный диалог
+                              <div
+                                className={`text-[10.5px] truncate mt-0.5 ${
+                                  isUnread
+                                    ? 'font-bold text-[#0E2954] dark:text-slate-100'
+                                    : 'font-semibold text-[#64748B] dark:text-slate-400'
+                                }`}
+                              >
+                                {th?.lastMessagePreview
+                                  ? th.lastMessagePreview
+                                  : meta.subject
+                                    ? `${meta.roleLabel} · ${meta.subject}`
+                                    : meta.roleLabel}
                               </div>
                             </div>
-                          </button>
-                        ))}
-                      </div>
-                    )}
-                  </>
+                          </motion.button>
+                        );
+                      })}
+                  </div>
                 )}
 
                 {/* Channel Section for Ustaz: Only students who logged into an account */}
@@ -5137,14 +6595,19 @@ const ChatViewInner: React.FC<ChatViewProps> = ({
                             th.unreadForUstaz ||
                             Boolean(manualUnreadDm[th.studentUid])
                         )
-                        .map((th) => {
+                        .map((th, sIdx) => {
                           const isThreadUnread =
                             th.unreadForUstaz ||
                             Boolean(manualUnreadDm[th.studentUid]);
                           return (
-                            <button
+                            <motion.button
                               key={th.studentUid}
                               type="button"
+                              initial={shouldAnimate ? { opacity: 0, x: -12 } : false}
+                              animate={{ opacity: 1, x: 0 }}
+                              whileHover={shouldAnimate ? { x: 5, scale: 1.01 } : undefined}
+                              whileTap={shouldAnimate ? { scale: 0.98 } : undefined}
+                              transition={{ ...SPRING_UI, delay: Math.min(0.32, 0.08 + sIdx * 0.03) }}
                               onClick={() =>
                                 selectConversation('direct', th.studentUid)
                               }
@@ -5154,23 +6617,41 @@ const ChatViewInner: React.FC<ChatViewProps> = ({
                                   : 'border-transparent hover:bg-[#E5F6FE]/50 dark:hover:bg-slate-800/50'
                               }`}
                             >
-                              <div
-                                className={`relative z-10 w-9 h-9 rounded-full border border-[#0E2954]/60 text-[11px] font-extrabold flex items-center justify-center shrink-0 ${getAvatarBg(
+                              <span
+                                role="button"
+                                tabIndex={0}
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  openStudentCard(th.studentName, th.studentUid);
+                                }}
+                                onKeyDown={(e) => {
+                                  if (e.key === 'Enter' || e.key === ' ') {
+                                    e.preventDefault();
+                                    e.stopPropagation();
+                                    openStudentCard(th.studentName, th.studentUid);
+                                  }
+                                }}
+                                title="Открыть карточку ученика"
+                                className={`relative z-10 w-9 h-9 rounded-full border border-[#0E2954]/60 text-[11px] font-extrabold flex items-center justify-center shrink-0 hover:scale-105 transition-transform ${getAvatarBg(
                                   th.studentUid,
                                   false
                                 )}`}
                               >
                                 {getInitials(th.studentName)}
-                              </div>
+                              </span>
                               <div className="relative z-10 flex-1 min-w-0">
                                 <div className="flex items-center justify-between gap-2">
                                   <span className="text-xs font-extrabold truncate">
                                     {th.studentName}
                                   </span>
                                   {isThreadUnread ? (
-                                    <span className="px-2 py-0.5 rounded-full bg-[#1D4ED8] text-white text-[9.5px] font-black shrink-0 shadow-2xs">
+                                    <motion.span
+                                      animate={shouldAnimate ? { scale: [1, 1.1, 1] } : undefined}
+                                      transition={{ duration: 1.8, repeat: Infinity, ease: 'easeInOut' }}
+                                      className="px-2 py-0.5 rounded-full bg-[#1D4ED8] text-white text-[9.5px] font-black shrink-0 shadow-2xs"
+                                    >
                                       Непрочитано
-                                    </span>
+                                    </motion.span>
                                   ) : th.updatedAtMs > 0 ? (
                                     <span className="text-[10px] font-mono-tabular text-[#64748B] dark:text-slate-400 shrink-0">
                                       {formatMessageClock(th.updatedAtMs)}
@@ -5187,7 +6668,7 @@ const ChatViewInner: React.FC<ChatViewProps> = ({
                                   {th.lastMessagePreview || 'В сети · начать диалог'}
                                 </div>
                               </div>
-                            </button>
+                            </motion.button>
                           );
                         })
                     )}
@@ -5196,18 +6677,27 @@ const ChatViewInner: React.FC<ChatViewProps> = ({
               </div>
             </div>
           </div>
-        </aside>
+        </motion.aside>
         )}
 
         {/* 2. 100% FULL-SCREEN ACTIVE CONVERSATION STAGE */}
         {hasSelectedChat && mobileShowFeed && (
-        <section className="flex flex-1 w-full h-full min-w-0 flex-col relative">
+        <motion.section
+          key="active-chat-screen"
+          initial={shouldAnimate ? { opacity: 0, x: 28, scale: 0.99 } : false}
+          animate={{ opacity: 1, x: 0, scale: 1 }}
+          exit={shouldAnimate ? { opacity: 0, x: 28, scale: 0.99 } : undefined}
+          transition={SPRING_UI}
+          className="flex flex-1 w-full h-full min-w-0 flex-col relative"
+        >
           {/* Minimalist Telegram-Style Header with Short Unclipped Titles */}
           <header className="px-3 sm:px-6 py-3 border-b border-[#0E2954]/12 dark:border-slate-800 bg-[#FFFDF5]/95 dark:bg-[#0F172A]/95 backdrop-blur-md z-20 shrink-0">
             <div className="max-w-4xl mx-auto w-full flex items-center justify-between gap-2.5">
               <div className="flex items-center gap-2.5 min-w-0 flex-1">
-                <button
+                <motion.button
                   type="button"
+                  whileHover={shouldAnimate ? { x: -2, scale: 1.03 } : undefined}
+                  whileTap={shouldAnimate ? { scale: 0.92 } : undefined}
                   onClick={() => {
                     setMobileShowFeed(false);
                     setHasSelectedChat(false);
@@ -5220,20 +6710,51 @@ const ChatViewInner: React.FC<ChatViewProps> = ({
                 >
                   <ArrowLeft className="w-4 h-4" />
                   <span className="hidden sm:inline">Чаты</span>
-                </button>
+                </motion.button>
 
-                <motion.div
-                  whileHover={isPlayful ? { scale: 1.06, rotate: -2 } : undefined}
+                <motion.button
+                  key={`avatar-${channelStorageKey}`}
+                  type="button"
+                  disabled={activeChannelTab !== 'direct'}
+                  onClick={() => {
+                    if (activeChannelTab !== 'direct') return;
+                    if (ustazProfile && selectedDmStudentName) {
+                      openStudentCard(
+                        selectedDmStudentName,
+                        selectedThreadAccountId || undefined
+                      );
+                    } else {
+                      openStaffCard(
+                        selectedUstazRecipient || DEFAULT_USTAZ_NAME,
+                        false
+                      );
+                    }
+                  }}
+                  title={
+                    activeChannelTab === 'direct'
+                      ? 'Открыть карточку'
+                      : undefined
+                  }
+                  initial={shouldAnimate ? { scale: 0.72, rotate: -10 } : false}
+                  animate={{ scale: 1, rotate: 0 }}
+                  whileHover={shouldAnimate ? { scale: 1.08, rotate: -4 } : undefined}
+                  transition={SPRING_UI}
                   style={
                     activeChannelTab !== 'direct'
                       ? { backgroundColor: accentHex }
                       : undefined
                   }
-                  className={`w-10 h-10 rounded-full border-2 border-[#0E2954] dark:border-amber-300 flex items-center justify-center shrink-0 text-xs font-black ${
+                  className={`relative w-10 h-10 rounded-full border-2 border-[#0E2954] dark:border-amber-300 flex items-center justify-center shrink-0 text-xs font-black ${
+                    activeChannelTab === 'direct' ? 'cursor-pointer' : 'cursor-default'
+                  } ${
                     activeChannelTab === 'direct' && ustazProfile && selectedThreadAccountId
                       ? getAvatarBg(selectedThreadAccountId, false)
                       : activeChannelTab === 'direct'
-                        ? 'bg-[#E5F6FE] text-[#1D4ED8] dark:bg-slate-800 dark:text-sky-300'
+                        ? getAvatarBg(
+                            selectedUstazRecipient || DEFAULT_USTAZ_NAME,
+                            true,
+                            activeDmStaffMeta.role
+                          )
                         : 'text-[#0E2954] dark:bg-amber-400'
                   }`}
                 >
@@ -5244,25 +6765,51 @@ const ChatViewInner: React.FC<ChatViewProps> = ({
                   ) : ustazProfile && selectedDmStudentName ? (
                     getInitials(selectedDmStudentName)
                   ) : (
-                    <MessageSquare className="w-4 h-4" />
+                    getInitials(selectedUstazRecipient || DEFAULT_USTAZ_NAME)
                   )}
-                </motion.div>
+                </motion.button>
 
-                <div className="min-w-0">
-                  <h2 className="font-display font-black text-sm sm:text-base leading-tight text-[#0E2954] dark:text-white whitespace-nowrap">
-                    {activeChannelTitle}
-                  </h2>
-                  <p className="text-[11px] font-medium text-[#64748B] dark:text-slate-400 whitespace-nowrap mt-0.5">
-                    {activeChannelSubtitle}
-                  </p>
-                </div>
+                <AnimatePresence mode="wait">
+                  <motion.div
+                    key={`title-${channelStorageKey}`}
+                    initial={shouldAnimate ? { opacity: 0, y: 6 } : false}
+                    animate={{ opacity: 1, y: 0 }}
+                    exit={shouldAnimate ? { opacity: 0, y: -6 } : undefined}
+                    transition={{ duration: 0.16 }}
+                    onClick={() => {
+                      if (activeChannelTab !== 'direct') return;
+                      if (ustazProfile && selectedDmStudentName) {
+                        openStudentCard(
+                          selectedDmStudentName,
+                          selectedThreadAccountId || undefined
+                        );
+                      } else {
+                        openStaffCard(
+                          selectedUstazRecipient || DEFAULT_USTAZ_NAME,
+                          false
+                        );
+                      }
+                    }}
+                    className={`min-w-0 ${
+                      activeChannelTab === 'direct' ? 'cursor-pointer' : ''
+                    }`}
+                  >
+                    <h2 className="font-display font-black text-sm sm:text-base leading-tight text-[#0E2954] dark:text-white whitespace-nowrap truncate">
+                      {activeChannelTitle}
+                    </h2>
+                    <p className="text-[11px] font-medium text-[#64748B] dark:text-slate-400 whitespace-nowrap mt-0.5 truncate">
+                      {activeChannelSubtitle}
+                    </p>
+                  </motion.div>
+                </AnimatePresence>
               </div>
 
               {/* Clean 2-Button Utility Group */}
               <div className="flex items-center gap-2 shrink-0">
                 <motion.button
                   type="button"
-                  whileTap={shouldAnimate ? { scale: 0.92 } : undefined}
+                  whileHover={shouldAnimate ? { scale: 1.07 } : undefined}
+                  whileTap={shouldAnimate ? { scale: 0.9 } : undefined}
                   onClick={() => {
                     setShowInChatSearch((v) => !v);
                     window.setTimeout(
@@ -5278,12 +6825,19 @@ const ChatViewInner: React.FC<ChatViewProps> = ({
                       : 'bg-white dark:bg-slate-800 border-[#0E2954]/15 dark:border-slate-700 text-[#0E2954] dark:text-slate-300 hover:border-[#1D4ED8]'
                   }`}
                 >
-                  <Search className="w-4 h-4" />
+                  <motion.span
+                    animate={shouldAnimate ? { rotate: showInChatSearch ? 90 : 0 } : undefined}
+                    transition={SPRING_UI}
+                    className="inline-flex"
+                  >
+                    <Search className="w-4 h-4" />
+                  </motion.span>
                 </motion.button>
 
                 <motion.button
                   type="button"
-                  whileTap={shouldAnimate ? { scale: 0.92 } : undefined}
+                  whileHover={shouldAnimate ? { scale: 1.07 } : undefined}
+                  whileTap={shouldAnimate ? { scale: 0.9 } : undefined}
                   onClick={() => setShowInfoDrawer((v) => !v)}
                   title="Информация и медиа"
                   aria-label="Информация и медиа"
@@ -5308,26 +6862,32 @@ const ChatViewInner: React.FC<ChatViewProps> = ({
             !ustazProfile &&
             isLoggedIn &&
             mergedUstazList.length > 0 && (
-              <div className="px-4 sm:px-6 py-2.5 border-b border-[#DCE8F5] dark:border-slate-800 bg-[#E5F6FE]/50 dark:bg-slate-900/80 z-10 shrink-0">
-                <div className="max-w-4xl mx-auto flex items-center justify-between gap-3 text-xs">
+              <div className="px-3 sm:px-6 py-2 border-b border-[#DCE8F5] dark:border-slate-800 bg-[#E5F6FE]/50 dark:bg-slate-900/80 z-10 shrink-0 overflow-hidden">
+                <div className="max-w-4xl mx-auto flex items-center gap-2 min-w-0 text-xs">
                   <span className="font-bold text-[#0E2954] dark:text-slate-200 shrink-0">
-                    Кому написать:
+                    Кому:
                   </span>
-                  <select
-                    value={
-                      mergedUstazList.includes(selectedUstazRecipient)
-                        ? selectedUstazRecipient
-                        : mergedUstazList[0]
-                    }
-                    onChange={(e) => setSelectedUstazRecipient(e.target.value)}
-                    className="flex-1 max-w-sm truncate px-3 py-1.5 rounded-xl bg-white dark:bg-slate-800 border border-[#0E2954]/20 dark:border-slate-700 text-[#0E2954] dark:text-white text-xs font-bold focus:outline-none focus:border-[#1D4ED8]"
-                  >
-                    {mergedUstazList.map((uName) => (
-                      <option key={uName} value={uName}>
-                        {uName}
-                      </option>
-                    ))}
-                  </select>
+                  <div className="flex-1 min-w-0 max-w-sm">
+                    <select
+                      value={
+                        mergedUstazList.includes(selectedUstazRecipient)
+                          ? selectedUstazRecipient
+                          : mergedUstazList[0]
+                      }
+                      onChange={(e) => setSelectedUstazRecipient(e.target.value)}
+                      className="w-full min-w-0 max-w-full truncate px-2.5 py-1.5 rounded-xl bg-white dark:bg-slate-800 border border-[#0E2954]/20 dark:border-slate-700 text-[#0E2954] dark:text-white text-xs font-bold focus:outline-none focus:border-[#1D4ED8]"
+                    >
+                      {mergedUstazList.map((uName) => {
+                        const meta = getStaffProfileMeta(uName);
+                        return (
+                          <option key={uName} value={uName}>
+                            {meta.shortDisplayName}
+                            {meta.subject ? ` · ${meta.subject}` : ''}
+                          </option>
+                        );
+                      })}
+                    </select>
+                  </div>
                 </div>
               </div>
             )}
@@ -5503,33 +7063,88 @@ const ChatViewInner: React.FC<ChatViewProps> = ({
             </div>
           )}
 
-          {/* FEED AREA (with Poster Theme Wash & Atmospheric Grid) */}
-          <div className="flex-1 min-h-0 relative overflow-hidden">
-            <div
-              aria-hidden="true"
-              className="pointer-events-none absolute inset-0 opacity-80"
-              style={{ background: theme.washGradient }}
-            />
-            <div
-              aria-hidden="true"
-              className="pointer-events-none absolute -bottom-24 -left-20 w-96 h-96 rounded-full opacity-55"
-              style={{ background: theme.glowColor }}
-            />
-            <div
-              aria-hidden="true"
-              className="pointer-events-none absolute inset-0 opacity-[0.04] dark:opacity-[0.06]"
-              style={{
-                backgroundImage:
-                  'radial-gradient(#0E2954 1.1px, transparent 1.1px)',
-                backgroundSize: '22px 22px',
-              }}
-            />
-            <div
-              aria-hidden="true"
-              className="pointer-events-none absolute inset-0 flex items-center justify-center opacity-[0.055] dark:opacity-[0.045]"
-            >
-              <AtfalLogoEmblem size="lg" className="scale-150" />
-            </div>
+          {/* FEED AREA (with Poster Theme Wash, Ambient Drifting Orbs & Twinkling Sparkles) */}
+          <div className={`flex-1 min-h-0 relative overflow-hidden ${chatWallpaperCls}`}>
+            {cs.wallpaper === 'sky' && (
+              <div
+                aria-hidden="true"
+                className="pointer-events-none absolute inset-0 opacity-80"
+                style={{ background: theme.washGradient }}
+              />
+            )}
+            {cs.showOrbsAndSparkles && (
+              <>
+                <motion.div
+                  aria-hidden="true"
+                  animate={
+                    shouldAnimate
+                      ? { x: [0, 28, -14, 0], y: [0, -24, 14, 0], scale: [1, 1.08, 0.96, 1] }
+                      : undefined
+                  }
+                  transition={{ duration: 14, repeat: Infinity, ease: 'easeInOut' }}
+                  className="pointer-events-none absolute -bottom-24 -left-20 w-96 h-96 rounded-full opacity-55"
+                  style={{ background: theme.glowColor }}
+                />
+                <motion.div
+                  aria-hidden="true"
+                  animate={
+                    shouldAnimate
+                      ? { x: [0, -22, 18, 0], y: [0, 20, -12, 0], scale: [1, 1.12, 0.94, 1] }
+                      : undefined
+                  }
+                  transition={{ duration: 18, repeat: Infinity, ease: 'easeInOut' }}
+                  className="pointer-events-none absolute -top-28 -right-24 w-80 h-80 rounded-full opacity-35"
+                  style={{ background: theme.glowColor }}
+                />
+                {shouldAnimate &&
+                  AMBIENT_SPARKLES.map((sp, spIdx) => (
+                    <motion.span
+                      key={spIdx}
+                      aria-hidden="true"
+                      animate={{
+                        opacity: [0.12, 0.55, 0.12],
+                        scale: [0.7, 1.35, 0.7],
+                        y: [0, -10, 0],
+                      }}
+                      transition={{
+                        duration: sp.dur,
+                        delay: sp.delay,
+                        repeat: Infinity,
+                        ease: 'easeInOut',
+                      }}
+                      style={{
+                        left: sp.left,
+                        top: sp.top,
+                        width: sp.size,
+                        height: sp.size,
+                        backgroundColor: accentHex,
+                      }}
+                      className="pointer-events-none absolute rounded-full blur-[0.5px]"
+                    />
+                  ))}
+              </>
+            )}
+            {cs.wallpaper === 'sky' && (
+              <div
+                aria-hidden="true"
+                className="pointer-events-none absolute inset-0 opacity-[0.04] dark:opacity-[0.06]"
+                style={{
+                  backgroundImage:
+                    'radial-gradient(#0E2954 1.1px, transparent 1.1px)',
+                  backgroundSize: '22px 22px',
+                }}
+              />
+            )}
+            {cs.showWatermark && (
+              <motion.div
+                aria-hidden="true"
+                animate={shouldAnimate ? { scale: [1.46, 1.54, 1.46], opacity: [0.045, 0.075, 0.045] } : undefined}
+                transition={{ duration: 7, repeat: Infinity, ease: 'easeInOut' }}
+                className="pointer-events-none absolute inset-0 flex items-center justify-center opacity-[0.055] dark:opacity-[0.045]"
+              >
+                <AtfalLogoEmblem size="lg" className="scale-100" />
+              </motion.div>
+            )}
 
             {isInitializing ? (
               <div className="relative z-10 h-full flex flex-col items-center justify-center gap-3 text-[#475569] dark:text-slate-400">
@@ -5583,8 +7198,18 @@ const ChatViewInner: React.FC<ChatViewProps> = ({
               >
                 <div className="max-w-4xl mx-auto w-full min-h-full flex flex-col">
                 {activeFeedMessages.length === 0 ? (
-                  <div className="flex-1 flex flex-col items-center justify-center text-center text-xs text-[#475569] dark:text-slate-400 space-y-2 px-4">
-                    <AtfalLogoEmblem size="md" />
+                  <motion.div
+                    initial={shouldAnimate ? { opacity: 0, scale: 0.94 } : false}
+                    animate={{ opacity: 1, scale: 1 }}
+                    transition={SPRING_UI}
+                    className="flex-1 flex flex-col items-center justify-center text-center text-xs text-[#475569] dark:text-slate-400 space-y-2 px-4"
+                  >
+                    <motion.div
+                      animate={shouldAnimate ? { y: [0, -7, 0], rotate: [0, -3, 3, 0] } : undefined}
+                      transition={{ duration: 3.8, repeat: Infinity, ease: 'easeInOut' }}
+                    >
+                      <AtfalLogoEmblem size="md" />
+                    </motion.div>
                     <span className="font-extrabold text-sm text-[#0E2954] dark:text-slate-200">
                       {activeChannelTab === 'broadcast'
                         ? `Объявлений для ${className} пока нет`
@@ -5593,7 +7218,7 @@ const ChatViewInner: React.FC<ChatViewProps> = ({
                     <span>
                       Напишите первое сообщение или запишите голосовую заметку ниже.
                     </span>
-                  </div>
+                  </motion.div>
                 ) : (
                   <AnimatePresence initial={false}>
                     {activeFeedMessages.map((msg, idx) => {
@@ -5626,12 +7251,14 @@ const ChatViewInner: React.FC<ChatViewProps> = ({
                       const showActions = activeTouchMsgId === msg.id;
                       const isHighlighted = highlightedMsgId === msg.id;
                       const reactionEmoji = localReactions[msg.id];
-                      const readers = getReadersForMessage(msg);
                       const openUpward =
                         idx >= activeFeedMessages.length - 2 &&
                         activeFeedMessages.length > 2;
-                      const msgStudentUid =
-                        'studentUid' in msg ? msg.studentUid : undefined;
+                      const msgThreadId =
+                        'threadId' in msg ? msg.threadId : undefined;
+                      const activeBurstsForMsg = reactionBursts.filter(
+                        (b) => b.msgId === msg.id
+                      );
                       const actionPayload = {
                         id: msg.id,
                         senderName: msg.senderName,
@@ -5645,12 +7272,14 @@ const ChatViewInner: React.FC<ChatViewProps> = ({
                         canEdit: msg.canEdit,
                         canDelete: msg.canDelete,
                         isMine: msg.isMine,
-                        studentUid: msgStudentUid,
+                        threadId: msgThreadId,
                       };
 
                       const insideDotsButton = (
-                        <button
+                        <motion.button
                           type="button"
+                          whileHover={shouldAnimate ? { scale: 1.15 } : undefined}
+                          whileTap={shouldAnimate ? { scale: 0.85 } : undefined}
                           onClick={(e) => {
                             e.stopPropagation();
                             setActiveTouchMsgId((prevId) =>
@@ -5659,14 +7288,20 @@ const ChatViewInner: React.FC<ChatViewProps> = ({
                           }}
                           aria-label="Действия с сообщением"
                           title="Действия с сообщением"
-                          className={`w-6 h-6 -mr-1 rounded-full flex items-center justify-center shrink-0 cursor-pointer transition-all ${
+                          className={`w-6 h-6 -mr-1 rounded-full flex items-center justify-center shrink-0 cursor-pointer transition-colors ${
                             showActions
                               ? 'bg-[#FFE135] text-[#0E2954] shadow-2xs'
                               : 'text-[#0E2954]/55 dark:text-slate-300/75 hover:bg-[#0E2954]/10 dark:hover:bg-white/10 hover:text-[#0E2954] dark:hover:text-white'
                           }`}
                         >
-                          <MoreVertical className="w-3.5 h-3.5" />
-                        </button>
+                          <motion.span
+                            animate={shouldAnimate ? { rotate: showActions ? 90 : 0 } : undefined}
+                            transition={SPRING_UI}
+                            className="inline-flex"
+                          >
+                            <MoreVertical className="w-3.5 h-3.5" />
+                          </motion.span>
+                        </motion.button>
                       );
 
                       if (activeChannelTab === 'broadcast') {
@@ -5679,43 +7314,74 @@ const ChatViewInner: React.FC<ChatViewProps> = ({
                             layout={shouldAnimate ? 'position' : false}
                             initial={
                               shouldAnimate
-                                ? { opacity: 0, y: 14, scale: 0.96 }
+                                ? { opacity: 0, y: 18, scale: 0.94, rotate: -0.6 }
                                 : false
                             }
-                            animate={{ opacity: 1, y: 0, scale: 1 }}
+                            animate={{ opacity: 1, y: 0, scale: 1, rotate: 0 }}
                             exit={
                               shouldAnimate
-                                ? { opacity: 0, scale: 0.9 }
+                                ? { opacity: 0, scale: 0.88 }
                                 : undefined
                             }
                             transition={SPRING_BUBBLE}
                             className={`relative ${showActions ? 'z-50' : 'z-10'}`}
                           >
-                            {showDayDivider && (
-                              <div className="py-4 flex justify-center">
-                                <span className="px-3.5 py-1 rounded-full bg-[#FFFDF5]/95 dark:bg-slate-800 border border-[#0E2954]/15 text-[11px] font-bold text-[#0E2954] dark:text-slate-300 shadow-2xs">
+                            {cs.showDayDividers && showDayDivider && (
+                              <motion.div
+                                initial={shouldAnimate ? { opacity: 0, scale: 0.9 } : false}
+                                animate={{ opacity: 1, scale: 1 }}
+                                transition={SPRING_UI}
+                                className="py-4 flex items-center justify-center gap-3 max-w-2xl mx-auto"
+                              >
+                                <motion.div
+                                  initial={shouldAnimate ? { scaleX: 0 } : false}
+                                  animate={{ scaleX: 1 }}
+                                  transition={{ duration: 0.45 }}
+                                  className="flex-1 h-px origin-right bg-[#0E2954]/12 dark:bg-slate-700"
+                                />
+                                <span className="px-3.5 py-1 rounded-full bg-[#FFFDF5]/95 dark:bg-slate-800 border border-[#0E2954]/15 text-[11px] font-bold text-[#0E2954] dark:text-slate-300 shadow-2xs shrink-0">
                                   {formatDayDivider(msg.createdAtMs)}
                                 </span>
-                              </div>
+                                <motion.div
+                                  initial={shouldAnimate ? { scaleX: 0 } : false}
+                                  animate={{ scaleX: 1 }}
+                                  transition={{ duration: 0.45 }}
+                                  className="flex-1 h-px origin-left bg-[#0E2954]/12 dark:bg-slate-700"
+                                />
+                              </motion.div>
                             )}
-                            {msg.id === firstUnreadMsgId && feedUnreadDivider && (
-                              <div className="my-3.5 flex items-center gap-2.5 max-w-2xl mx-auto">
-                                <div className="flex-1 h-px bg-[#1D4ED8]/30 dark:bg-sky-400/30" />
-                                <button
+                            {cs.showUnreadDivider && msg.id === firstUnreadMsgId && feedUnreadDivider && (
+                              <motion.div
+                                initial={shouldAnimate ? { opacity: 0, scale: 0.88 } : false}
+                                animate={{ opacity: 1, scale: 1 }}
+                                transition={SPRING_UI}
+                                className="my-3.5 flex items-center gap-2.5 max-w-2xl mx-auto"
+                              >
+                                <div className="flex-1 h-px bg-[#1D4ED8]/35 dark:bg-sky-400/35" />
+                                <motion.button
                                   type="button"
+                                  animate={shouldAnimate ? { scale: [1, 1.04, 1] } : undefined}
+                                  transition={{ duration: 2.2, repeat: Infinity, ease: 'easeInOut' }}
                                   onClick={() => setFeedUnreadDivider(null)}
-                                  className="px-3.5 py-1 rounded-full bg-[#1D4ED8] dark:bg-sky-500 text-white text-[11px] font-extrabold shadow-xs inline-flex items-center gap-1.5 cursor-pointer hover:brightness-110"
+                                  className="px-3.5 py-1 rounded-full bg-[#1D4ED8] dark:bg-sky-500 text-white text-[11px] font-extrabold shadow-sm inline-flex items-center gap-1.5 cursor-pointer hover:brightness-110"
                                 >
                                   <span>
                                     Непрочитанные сообщения ({feedUnreadDivider.count})
                                   </span>
                                   <X className="w-3 h-3 opacity-80" />
-                                </button>
-                                <div className="flex-1 h-px bg-[#1D4ED8]/30 dark:bg-sky-400/30" />
-                              </div>
+                                </motion.button>
+                                <div className="flex-1 h-px bg-[#1D4ED8]/35 dark:bg-sky-400/35" />
+                              </motion.div>
                             )}
-                            <div
-                              className={`group relative max-w-2xl mx-auto my-2.5 rounded-2xl border bg-[#FFFDF5] dark:bg-[#152238] px-4 py-3.5 transition-all shadow-2xs ${
+                            <motion.div
+                              whileHover={shouldAnimate ? { y: -2 } : undefined}
+                              transition={{ duration: 0.16 }}
+                              onDoubleClick={() => {
+                                if (cs.doubleTapHeart) {
+                                  toggleReaction(msg.id, cs.defaultDoubleTapEmoji);
+                                }
+                              }}
+                              className={`group relative max-w-2xl mx-auto my-2.5 rounded-2xl border bg-[#FFFDF5] dark:bg-[#152238] px-4 py-3.5 transition-shadow shadow-2xs ${
                                 isHighlighted
                                   ? 'border-[#F59E0B] ring-4 ring-[#FFE135]/60'
                                   : 'border-[#0E2954]/20 dark:border-slate-700'
@@ -5726,8 +7392,10 @@ const ChatViewInner: React.FC<ChatViewProps> = ({
                                     {msg.senderName}
                                   </span>
                                   <div className="relative flex items-center gap-1.5">
-                                    <button
+                                    <motion.button
                                       type="button"
+                                      whileHover={shouldAnimate ? { scale: 1.12 } : undefined}
+                                      whileTap={shouldAnimate ? { scale: 0.86 } : undefined}
                                       onClick={(e) => {
                                         e.stopPropagation();
                                         setActiveTouchMsgId((p) =>
@@ -5742,13 +7410,18 @@ const ChatViewInner: React.FC<ChatViewProps> = ({
                                           : 'text-[#0E2954]/55 dark:text-slate-400 hover:bg-[#E5F6FE] dark:hover:bg-slate-800 hover:text-[#0E2954]'
                                       }`}
                                     >
-                                      <MoreVertical className="w-4 h-4" />
-                                    </button>
+                                      <motion.span
+                                        animate={shouldAnimate ? { rotate: showActions ? 90 : 0 } : undefined}
+                                        transition={SPRING_UI}
+                                        className="inline-flex"
+                                      >
+                                        <MoreVertical className="w-4 h-4" />
+                                      </motion.span>
+                                    </motion.button>
                                     <AnimatePresence>
                                       {showActions &&
                                         renderMessageDropdownMenu(
                                           { ...actionPayload, isMine: true },
-                                          readers,
                                           openUpward
                                         )}
                                     </AnimatePresence>
@@ -5763,15 +7436,17 @@ const ChatViewInner: React.FC<ChatViewProps> = ({
                                   isStaff: true,
                                   timestampMs: msg.createdAtMs,
                                   editedAtMs: msg.editedAtMs,
-                                  readers,
                                   reactionEmoji,
                                   msgId: msg.id,
-                                  senderName: msg.senderName,
-                                  senderRole: msg.senderRole,
-                                  senderAccountId: msg.senderAccountId,
-                                  senderUid: msg.senderUid,
                                 })}
-                            </div>
+                                {activeBurstsForMsg.map((burst) => (
+                                  <FloatingReactionBurst
+                                    key={burst.id}
+                                    burst={burst}
+                                    alignRight={true}
+                                  />
+                                ))}
+                            </motion.div>
                           </motion.div>
                         );
                       }
@@ -5787,103 +7462,242 @@ const ChatViewInner: React.FC<ChatViewProps> = ({
                             shouldAnimate
                               ? {
                                   opacity: 0,
-                                  y: 12,
-                                  x: msg.isMine ? 10 : -10,
-                                  scale: 0.95,
+                                  y: 16,
+                                  x: msg.isMine ? 16 : -16,
+                                  scale: 0.92,
+                                  rotate: msg.isMine ? 1.2 : -1.2,
                                 }
                               : false
                           }
-                          animate={{ opacity: 1, y: 0, x: 0, scale: 1 }}
+                          animate={{ opacity: 1, y: 0, x: 0, scale: 1, rotate: 0 }}
                           exit={
                             shouldAnimate
                               ? {
                                   opacity: 0,
-                                  scale: 0.88,
-                                  transition: { duration: 0.14 },
+                                  scale: 0.85,
+                                  x: msg.isMine ? 18 : -18,
+                                  transition: { duration: 0.16 },
                                 }
                               : undefined
                           }
                           transition={SPRING_BUBBLE}
                           className={`relative ${showActions ? 'z-50' : 'z-10'}`}
                         >
-                          {showDayDivider && (
-                            <div className="py-4 flex justify-center">
-                              <span className="px-3.5 py-1 rounded-full bg-[#FFFDF5]/95 dark:bg-slate-800/90 border border-[#0E2954]/15 dark:border-slate-700 text-[11px] font-bold text-[#0E2954] dark:text-slate-300 shadow-2xs">
+                          {cs.showDayDividers && showDayDivider && (
+                            <motion.div
+                              initial={shouldAnimate ? { opacity: 0, scale: 0.9 } : false}
+                              animate={{ opacity: 1, scale: 1 }}
+                              transition={SPRING_UI}
+                              className="py-4 flex items-center justify-center gap-3"
+                            >
+                              <motion.div
+                                initial={shouldAnimate ? { scaleX: 0 } : false}
+                                animate={{ scaleX: 1 }}
+                                transition={{ duration: 0.45 }}
+                                className="flex-1 h-px origin-right bg-[#0E2954]/12 dark:bg-slate-700"
+                              />
+                              <span className="px-3.5 py-1 rounded-full bg-[#FFFDF5]/95 dark:bg-slate-800/90 border border-[#0E2954]/15 dark:border-slate-700 text-[11px] font-bold text-[#0E2954] dark:text-slate-300 shadow-2xs shrink-0">
                                 {formatDayDivider(msg.createdAtMs)}
                               </span>
-                            </div>
+                              <motion.div
+                                initial={shouldAnimate ? { scaleX: 0 } : false}
+                                animate={{ scaleX: 1 }}
+                                transition={{ duration: 0.45 }}
+                                className="flex-1 h-px origin-left bg-[#0E2954]/12 dark:bg-slate-700"
+                              />
+                            </motion.div>
                           )}
-                          {msg.id === firstUnreadMsgId && feedUnreadDivider && (
-                            <div className="my-3.5 flex items-center gap-2.5">
-                              <div className="flex-1 h-px bg-[#1D4ED8]/30 dark:bg-sky-400/30" />
-                              <button
+                          {cs.showUnreadDivider && msg.id === firstUnreadMsgId && feedUnreadDivider && (
+                            <motion.div
+                              initial={shouldAnimate ? { opacity: 0, scale: 0.88 } : false}
+                              animate={{ opacity: 1, scale: 1 }}
+                              transition={SPRING_UI}
+                              className="my-3.5 flex items-center gap-2.5"
+                            >
+                              <div className="flex-1 h-px bg-[#1D4ED8]/35 dark:bg-sky-400/35" />
+                              <motion.button
                                 type="button"
+                                animate={shouldAnimate ? { scale: [1, 1.04, 1] } : undefined}
+                                transition={{ duration: 2.2, repeat: Infinity, ease: 'easeInOut' }}
                                 onClick={() => setFeedUnreadDivider(null)}
-                                className="px-3.5 py-1 rounded-full bg-[#1D4ED8] dark:bg-sky-500 text-white text-[11px] font-extrabold shadow-xs inline-flex items-center gap-1.5 cursor-pointer hover:brightness-110"
+                                className="px-3.5 py-1 rounded-full bg-[#1D4ED8] dark:bg-sky-500 text-white text-[11px] font-extrabold shadow-sm inline-flex items-center gap-1.5 cursor-pointer hover:brightness-110"
                               >
                                 <span>
                                   Непрочитанные сообщения ({feedUnreadDivider.count})
                                 </span>
                                 <X className="w-3 h-3 opacity-80" />
-                              </button>
-                              <div className="flex-1 h-px bg-[#1D4ED8]/30 dark:bg-sky-400/30" />
-                            </div>
+                              </motion.button>
+                              <div className="flex-1 h-px bg-[#1D4ED8]/35 dark:bg-sky-400/35" />
+                            </motion.div>
                           )}
 
                           <div
-                            className={`group flex items-end gap-2.5 ${
+                            data-msg-id={msg.id}
+                            className={`group flex items-end gap-2.5 transition-all duration-300 ${
+                              evaporatingMsgIds.has(msg.id)
+                                ? 'opacity-0 scale-95 blur-[3px] pointer-events-none'
+                                : 'opacity-100 scale-100'
+                            } ${
                               msg.isMine ? 'justify-end' : 'justify-start'
-                            } ${isFirstInGroup ? 'mt-4' : 'mt-1.5'}`}
+                            } ${
+                              isFirstInGroup
+                                ? cs.density === 'compact'
+                                  ? 'mt-2'
+                                  : cs.density === 'spacious'
+                                    ? 'mt-6'
+                                    : 'mt-4'
+                                : cs.density === 'compact'
+                                  ? 'mt-0.5'
+                                  : cs.density === 'spacious'
+                                    ? 'mt-2.5'
+                                    : 'mt-1.5'
+                            }`}
                           >
-                            {!msg.isMine && (
+                            {!msg.isMine && cs.showAvatars && (
                               <div className="w-8 shrink-0">
                                 {isLastInGroup && (
-                                  <div
-                                    className={`w-8 h-8 rounded-full border border-[#0E2954]/50 text-[11px] font-extrabold flex items-center justify-center shadow-2xs ${getAvatarBg(
+                                  <motion.button
+                                    type="button"
+                                    onClick={(e) => {
+                                      e.stopPropagation();
+                                      if (isStaff) {
+                                        openStaffCard(msg.senderName, true);
+                                      } else {
+                                        openStudentCard(
+                                          msg.senderName,
+                                          msg.senderAccountId
+                                        );
+                                      }
+                                    }}
+                                    title="Открыть карточку"
+                                    aria-label={`Открыть карточку: ${msg.senderName}`}
+                                    whileHover={shouldAnimate ? { scale: 1.15, rotate: -6 } : undefined}
+                                    whileTap={shouldAnimate ? { scale: 0.92 } : undefined}
+                                    transition={SPRING_UI}
+                                    className={`w-8 h-8 rounded-full border border-[#0E2954]/50 text-[11px] font-extrabold flex items-center justify-center shadow-2xs cursor-pointer ${getAvatarBg(
                                       msg.senderAccountId || msg.senderName,
+                                      isStaff,
                                       isStaff
+                                        ? getStaffProfileMeta(msg.senderName).role
+                                        : undefined
                                     )}`}
                                   >
                                     {getInitials(msg.senderName)}
-                                  </div>
+                                  </motion.button>
                                 )}
                               </div>
                             )}
 
-                            <div className="relative flex flex-col max-w-[82%] sm:max-w-[70%] min-w-0">
-                              <div
-                                className={`relative px-3.5 sm:px-4 py-2.5 border transition-all min-w-0 ${
-                                  isHighlighted
-                                    ? 'border-[#F59E0B] ring-4 ring-[#FFE135]/70'
-                                    : msg.isMine
-                                      ? 'border-[#1D4ED8]/35 dark:border-sky-400/40'
-                                      : 'border-[#0E2954]/15 dark:border-slate-700'
-                                } ${
-                                  msg.isMine
-                                    ? `bg-gradient-to-b from-[#D5F0FD] via-[#E9F8FF] to-[#DCF3FE] dark:from-[#173663] dark:to-[#13294B] text-[#0E2954] dark:text-slate-100 rounded-[20px] ${
-                                        isLastInGroup ? 'rounded-br-[6px]' : ''
+                            <div
+                              className={`relative flex flex-col ${
+                                cs.bubbleWidth === 'wide'
+                                  ? 'max-w-[92%] sm:max-w-[85%]'
+                                  : 'max-w-[82%] sm:max-w-[70%]'
+                              } min-w-0`}
+                            >
+                              {(() => {
+                                const msgParsed = parseReplyQuotedText(msg.text);
+                                const msgCard = msgParsed.body
+                                  ? parseRichCard(msgParsed.body)
+                                  : null;
+                                const isStandaloneCard = Boolean(
+                                  msgCard &&
+                                    msgCard.kind !== 'subject' &&
+                                    !msg.imageDataUrl &&
+                                    !msg.audioDataUrl &&
+                                    !msgParsed.quoteAuthor
+                                );
+                                const msgStaffMeta = isStaff
+                                  ? getStaffProfileMeta(msg.senderName)
+                                  : null;
+                                const senderDisplay = msgStaffMeta
+                                  ? msgStaffMeta.shortDisplayName
+                                  : msg.senderName;
+                                return (
+                              <motion.div
+                                data-msg-bubble="true"
+                                whileHover={shouldAnimate ? { y: -1.5, scale: 1.008 } : undefined}
+                                transition={{ duration: 0.14 }}
+                                onDoubleClick={() => {
+                                  if (cs.doubleTapHeart) {
+                                    toggleReaction(msg.id, cs.defaultDoubleTapEmoji);
+                                  }
+                                }}
+                                className={`relative transition-shadow min-w-0 ${
+                                  isStandaloneCard
+                                    ? `p-0 bg-transparent border-0 ${
+                                        isHighlighted
+                                          ? 'ring-4 ring-[#FFE135]/70 rounded-2xl'
+                                          : ''
                                       }`
-                                    : `bg-[#FFFDF5] dark:bg-[#162238] text-[#0E2954] dark:text-slate-100 rounded-[20px] ${
-                                        isLastInGroup ? 'rounded-bl-[6px]' : ''
+                                    : `${
+                                        cs.density === 'compact'
+                                          ? 'px-3 py-1.5'
+                                          : cs.density === 'spacious'
+                                            ? 'px-4 py-3.5'
+                                            : 'px-3.5 sm:px-4 py-2.5'
+                                      } border ${
+                                        isHighlighted
+                                          ? 'border-[#F59E0B] ring-4 ring-[#FFE135]/70'
+                                          : msg.isMine
+                                            ? 'border-[#1D4ED8]/35 dark:border-sky-400/40'
+                                            : 'border-[#0E2954]/15 dark:border-slate-700'
+                                      } ${
+                                        msg.isMine
+                                          ? `bg-gradient-to-b from-[#D5F0FD] via-[#E9F8FF] to-[#DCF3FE] dark:from-[#173663] dark:to-[#13294B] text-[#0E2954] dark:text-slate-100 ${
+                                              cs.bubbleStyle === 'pill'
+                                                ? 'rounded-[26px]'
+                                                : cs.bubbleStyle === 'compact'
+                                                  ? 'rounded-[12px]'
+                                                  : 'rounded-[20px]'
+                                            } ${
+                                              isLastInGroup ? 'rounded-br-[6px]' : ''
+                                            }`
+                                          : `bg-[#FFFDF5] dark:bg-[#162238] text-[#0E2954] dark:text-slate-100 ${
+                                              cs.bubbleStyle === 'pill'
+                                                ? 'rounded-[26px]'
+                                                : cs.bubbleStyle === 'compact'
+                                                  ? 'rounded-[12px]'
+                                                  : 'rounded-[20px]'
+                                            } ${
+                                              isLastInGroup ? 'rounded-bl-[6px]' : ''
+                                            }`
                                       }`
                                 }`}
                               >
-                                {!msg.isMine && isFirstInGroup && (
-                                  <div className="flex items-baseline gap-1.5 mb-0.5">
+                                {!msg.isMine && isFirstInGroup && cs.showSenderNames && (
+                                  <button
+                                    type="button"
+                                    onClick={(e) => {
+                                      e.stopPropagation();
+                                      if (isStaff) {
+                                        openStaffCard(msg.senderName, true);
+                                      } else {
+                                        openStudentCard(
+                                          msg.senderName,
+                                          msg.senderAccountId
+                                        );
+                                      }
+                                    }}
+                                    className={`flex items-baseline gap-1.5 cursor-pointer hover:underline ${
+                                      isStandaloneCard ? 'mb-1 px-1' : 'mb-0.5'
+                                    }`}
+                                  >
                                     <span
                                       className={`text-[12px] font-extrabold truncate ${getSenderNameColor(
                                         msg.senderAccountId || msg.senderName,
-                                        isStaff
+                                        isStaff,
+                                        msgStaffMeta?.role
                                       )}`}
                                     >
-                                      {msg.senderName}
+                                      {senderDisplay}
                                     </span>
-                                    {isStaff && (
-                                      <span className="text-[10.5px] font-bold text-[#1D4ED8] dark:text-sky-300 shrink-0">
-                                        {getStaffRoleLabel(msg.senderName)}
+                                    {msgStaffMeta?.subject && (
+                                      <span className="text-[10px] font-bold text-slate-500 dark:text-slate-400 shrink-0 truncate max-w-[120px]">
+                                        {msgStaffMeta.subject}
                                       </span>
                                     )}
-                                  </div>
+                                  </button>
                                 )}
 
                                 {renderBubbleContent({
@@ -5895,22 +7709,25 @@ const ChatViewInner: React.FC<ChatViewProps> = ({
                                   isStaff,
                                   timestampMs: msg.createdAtMs,
                                   editedAtMs: msg.editedAtMs,
-                                  readers,
                                   reactionEmoji,
                                   msgId: msg.id,
-                                  senderName: msg.senderName,
-                                  senderRole: msg.senderRole,
-                                  senderAccountId: msg.senderAccountId,
-                                  senderUid: msg.senderUid,
                                   actionsTrigger: insideDotsButton,
                                 })}
-                              </div>
+                                {activeBurstsForMsg.map((burst) => (
+                                  <FloatingReactionBurst
+                                    key={burst.id}
+                                    burst={burst}
+                                    alignRight={msg.isMine}
+                                  />
+                                ))}
+                              </motion.div>
+                                );
+                              })()}
 
                               <AnimatePresence>
                                 {showActions &&
                                   renderMessageDropdownMenu(
                                     actionPayload,
-                                    readers,
                                     openUpward
                                   )}
                               </AnimatePresence>
@@ -5932,17 +7749,17 @@ const ChatViewInner: React.FC<ChatViewProps> = ({
                   type="button"
                   initial={
                     shouldAnimate
-                      ? { opacity: 0, scale: 0.65, y: 12 }
+                      ? { opacity: 0, scale: 0.6, y: 16 }
                       : false
                   }
                   animate={{ opacity: 1, scale: 1, y: 0 }}
                   exit={
                     shouldAnimate
-                      ? { opacity: 0, scale: 0.65, y: 12 }
+                      ? { opacity: 0, scale: 0.6, y: 16 }
                       : undefined
                   }
-                  whileHover={shouldAnimate ? { scale: 1.08 } : undefined}
-                  whileTap={shouldAnimate ? { scale: 0.92 } : undefined}
+                  whileHover={shouldAnimate ? { scale: 1.12 } : undefined}
+                  whileTap={shouldAnimate ? { scale: 0.88 } : undefined}
                   transition={SPRING_UI}
                   onClick={() => scrollFeedToBottom(true)}
                   title={
@@ -5954,35 +7771,38 @@ const ChatViewInner: React.FC<ChatViewProps> = ({
                   style={{ backgroundColor: accentHex }}
                   className="absolute bottom-4 right-4 z-20 w-10 h-10 rounded-full border-2 border-[#0E2954] text-[#0E2954] shadow-md flex items-center justify-center cursor-pointer"
                 >
-                  <ArrowDown className="w-4 h-4" />
+                  <motion.span
+                    animate={shouldAnimate ? { y: [0, 3, 0] } : undefined}
+                    transition={{ duration: 1.2, repeat: Infinity, ease: 'easeInOut' }}
+                    className="inline-flex"
+                  >
+                    <ArrowDown className="w-4 h-4" />
+                  </motion.span>
                   {unseenScrolledCount > 0 && (
-                    <span className="absolute -top-2 -right-1 min-w-[19px] h-[19px] px-1 rounded-full bg-[#1D4ED8] text-white text-[10px] font-black font-mono-tabular flex items-center justify-center border border-white">
+                    <motion.span
+                      animate={shouldAnimate ? { scale: [1, 1.18, 1] } : undefined}
+                      transition={{ duration: 1.1, repeat: Infinity, ease: 'easeInOut' }}
+                      className="absolute -top-2 -right-1 min-w-[19px] h-[19px] px-1 rounded-full bg-[#1D4ED8] text-white text-[10px] font-black font-mono-tabular flex items-center justify-center border border-white"
+                    >
                       {unseenScrolledCount}
-                    </span>
+                    </motion.span>
                   )}
                 </motion.button>
               )}
             </AnimatePresence>
           </div>
 
-          {/* Composer Dock */}
+          {/* Composer Dock (short single-word placeholder) */}
           {!isInitializing &&
             !(activeChannelTab === 'direct' && !isLoggedIn) &&
             renderComposerArea(
               activeChannelTab === 'broadcast'
-                ? `Написать или записать объявление для ${className}...`
-                : activeChannelTab === 'direct'
-                  ? ustazProfile
-                    ? `Личное сообщение (${selectedDmStudentName})...`
-                    : `Личное сообщение (${
-                        selectedUstazRecipient || DEFAULT_USTAZ_NAME
-                      })...`
-                  : ustazProfile
-                    ? `Сообщение для всего ${className}...`
-                    : 'Сообщение в общий чат...'
+                ? 'Объявление...'
+                : 'Сообщение...'
             )}
-        </section>
+        </motion.section>
         )}
+        </AnimatePresence>
 
         {/* 3. RIGHT COLLAPSIBLE INFO & MEDIA DRAWER */}
         <AnimatePresence>
@@ -6093,17 +7913,37 @@ const ChatViewInner: React.FC<ChatViewProps> = ({
                         <span>Наставники и руководство ({mergedUstazList.length})</span>
                       </div>
                       <div className="space-y-1">
-                        {mergedUstazList.map((uName) => (
-                          <div
-                            key={uName}
-                            className="px-2.5 py-2 rounded-xl bg-white dark:bg-slate-800 border border-[#DCE8F5] dark:border-slate-700 text-xs font-bold flex items-center gap-2"
-                          >
-                            <span className="w-6 h-6 rounded-full bg-[#1D4ED8] text-white text-[10px] font-black flex items-center justify-center shrink-0">
-                              {getInitials(uName)}
-                            </span>
-                            <span className="truncate">{uName}</span>
-                          </div>
-                        ))}
+                        {mergedUstazList.map((uName) => {
+                          const meta = getStaffProfileMeta(uName);
+                          return (
+                            <button
+                              key={uName}
+                              type="button"
+                              onClick={() => openStaffCard(uName, true)}
+                              className="w-full text-left px-2.5 py-2 rounded-xl bg-white dark:bg-slate-800 border border-[#DCE8F5] dark:border-slate-700 hover:border-[#1D4ED8] text-xs font-bold flex items-center gap-2 cursor-pointer transition-colors"
+                            >
+                              <span
+                                className={`w-7 h-7 rounded-full text-[10px] font-black flex items-center justify-center shrink-0 ${getAvatarBg(
+                                  uName,
+                                  true,
+                                  meta.role
+                                )}`}
+                              >
+                                {getInitials(uName)}
+                              </span>
+                              <span className="min-w-0 flex-1">
+                                <span className="block truncate text-[#0E2954] dark:text-white">
+                                  {meta.shortDisplayName}
+                                </span>
+                                <span className="block text-[10px] font-semibold text-slate-500 dark:text-slate-400 truncate">
+                                  {meta.subject
+                                    ? `${meta.roleLabel} · ${meta.subject}`
+                                    : meta.roleLabel}
+                                </span>
+                              </span>
+                            </button>
+                          );
+                        })}
                       </div>
                     </div>
 
@@ -6121,17 +7961,8 @@ const ChatViewInner: React.FC<ChatViewProps> = ({
                             <button
                               key={stu.id}
                               type="button"
-                              disabled={!canMessage}
-                              onClick={() => {
-                                if (!canMessage) return;
-                                selectConversation('direct', stu.id);
-                                setShowInfoDrawer(false);
-                              }}
-                              className={`w-full text-left px-2.5 py-1.5 rounded-xl border border-[#DCE8F5] dark:border-slate-700 bg-white dark:bg-slate-800 text-xs font-bold flex items-center justify-between gap-2 ${
-                                canMessage
-                                  ? 'hover:bg-[#E5F6FE] dark:hover:bg-slate-700 cursor-pointer'
-                                  : 'cursor-default opacity-80'
-                              }`}
+                              onClick={() => openStudentCard(stu.name, stu.id)}
+                              className="w-full text-left px-2.5 py-1.5 rounded-xl border border-[#DCE8F5] dark:border-slate-700 bg-white dark:bg-slate-800 hover:bg-[#E5F6FE] dark:hover:bg-slate-700 text-xs font-bold flex items-center justify-between gap-2 cursor-pointer"
                             >
                               <span className="flex items-center gap-2 min-w-0">
                                 <span
@@ -6146,7 +7977,7 @@ const ChatViewInner: React.FC<ChatViewProps> = ({
                               </span>
                               {canMessage && (
                                 <span className="text-[10px] text-[#1D4ED8] dark:text-sky-300 shrink-0">
-                                  Написать
+                                  Профиль
                                 </span>
                               )}
                             </button>
@@ -6751,18 +8582,11 @@ const ChatViewInner: React.FC<ChatViewProps> = ({
                               })
                               .map((uName) => {
                                 const selected = ustazNameInput === uName;
-                                const parenIdx = uName.indexOf('(');
-                                const primaryLabel =
-                                  parenIdx > 0
-                                    ? uName.slice(0, parenIdx).trim()
-                                    : uName;
-                                const subjectLabel =
-                                  parenIdx > 0
-                                    ? uName
-                                        .slice(parenIdx)
-                                        .replace(/[()]/g, '')
-                                        .trim()
-                                    : '';
+                                const meta = getStaffProfileMeta(uName);
+                                const primaryLabel = meta.shortDisplayName;
+                                const subjectLabel = meta.subject
+                                  ? `${meta.roleLabel} · ${meta.subject}`
+                                  : meta.roleLabel;
 
                                 return (
                                   <motion.button
@@ -6782,21 +8606,30 @@ const ChatViewInner: React.FC<ChatViewProps> = ({
                                         120
                                       );
                                     }}
-                                    className={`min-h-[60px] w-full text-left px-3.5 py-2.5 rounded-2xl border-2 flex items-center justify-between gap-2.5 cursor-pointer transition-colors ${
+                                    className={`min-h-[56px] w-full text-left px-3 py-2 rounded-2xl border-2 flex items-center justify-between gap-2 cursor-pointer transition-colors ${
                                       selected
                                         ? 'bg-[#E5F6FE] dark:bg-slate-800 border-[#0E2954] dark:border-sky-400 text-[#0E2954] dark:text-white shadow-xs'
                                         : 'bg-white dark:bg-slate-800/75 border-[#DCE8F5] dark:border-slate-700 text-[#0E2954] dark:text-slate-200 hover:border-[#1D4ED8]/50 hover:bg-[#F8FAFC] dark:hover:bg-slate-800'
                                     }`}
                                   >
-                                    <div className="min-w-0">
-                                      <div className="text-sm font-bold leading-snug truncate">
-                                        {primaryLabel}
-                                      </div>
-                                      {subjectLabel && (
-                                        <div className="text-xs font-medium text-[#475569] dark:text-slate-400 truncate">
+                                    <div className="flex items-center gap-2.5 min-w-0">
+                                      <span
+                                        className={`w-8 h-8 rounded-full border border-[#0E2954]/40 text-[10px] font-black flex items-center justify-center shrink-0 ${getAvatarBg(
+                                          uName,
+                                          true,
+                                          meta.role
+                                        )}`}
+                                      >
+                                        {getInitials(uName)}
+                                      </span>
+                                      <div className="min-w-0">
+                                        <div className="text-sm font-bold leading-snug truncate">
+                                          {primaryLabel}
+                                        </div>
+                                        <div className="text-[11px] font-medium text-[#475569] dark:text-slate-400 truncate">
                                           {subjectLabel}
                                         </div>
-                                      )}
+                                      </div>
                                     </div>
                                     {selected ? (
                                       <Check className="w-4 h-4 text-[#1D4ED8] dark:text-sky-400 shrink-0" />
@@ -6987,151 +8820,6 @@ const ChatViewInner: React.FC<ChatViewProps> = ({
           document.body
         )}
 
-      {/* Read Receipts Modal: Live View Who Read This Message */}
-      <AnimatePresence>
-        {readersModalTarget && (() => {
-          const liveReaders = getReadersForMessage(readersModalTarget);
-          const liveUnread = getUnreadParticipantsForMessage(
-            readersModalTarget
-          );
-          return (
-            <motion.div
-              initial={shouldAnimate ? { opacity: 0 } : false}
-              animate={{ opacity: 1 }}
-              exit={shouldAnimate ? { opacity: 0 } : undefined}
-              transition={{ duration: 0.16 }}
-              onClick={() => setReadersModalTarget(null)}
-              className="fixed inset-0 z-50 bg-slate-950/50 backdrop-blur-xs flex items-center justify-center p-4"
-            >
-              <motion.div
-                initial={
-                  shouldAnimate
-                    ? { opacity: 0, scale: 0.93, y: 12 }
-                    : false
-                }
-                animate={{ opacity: 1, scale: 1, y: 0 }}
-                exit={
-                  shouldAnimate
-                    ? { opacity: 0, scale: 0.94, y: 10 }
-                    : undefined
-                }
-                transition={SPRING_UI}
-                onClick={(e) => e.stopPropagation()}
-                className="w-full max-w-md rounded-3xl bg-[#FFFDF5] dark:bg-[#0F172A] border-[3px] border-[#0E2954] dark:border-slate-600 shadow-2xl overflow-hidden"
-              >
-                <div className="px-5 py-3.5 border-b-2 border-[#DCE8F5] dark:border-slate-800 bg-gradient-to-b from-[#BCE8FC]/60 to-[#E5F6FE]/70 dark:from-slate-800 dark:to-slate-900 flex items-center justify-between gap-2">
-                  <div className="flex items-center gap-2 min-w-0">
-                    <CheckCheck className="w-5 h-5 text-[#1D4ED8] dark:text-sky-400 shrink-0" />
-                    <h3 className="font-display text-sm sm:text-base font-black text-[#0E2954] dark:text-white truncate">
-                      Кто прочитал ({liveReaders.length})
-                    </h3>
-                  </div>
-                  <button
-                    type="button"
-                    aria-label="Закрыть список прочитавших"
-                    onClick={() => setReadersModalTarget(null)}
-                    className="p-1.5 rounded-full text-slate-500 hover:text-[#0E2954] dark:hover:text-white hover:bg-white dark:hover:bg-slate-800 cursor-pointer"
-                  >
-                    <X className="w-4 h-4" />
-                  </button>
-                </div>
-
-                <div className="p-4 space-y-3">
-                  <div className="px-3 py-2 rounded-2xl bg-[#E5F6FE]/60 dark:bg-slate-800/80 border border-[#0E2954]/15 text-xs">
-                    <div className="font-extrabold text-[#1D4ED8] dark:text-sky-300 truncate">
-                      {readersModalTarget.senderName}
-                    </div>
-                    <div className="text-[#475569] dark:text-slate-300 truncate mt-0.5">
-                      {readersModalTarget.preview}
-                    </div>
-                  </div>
-
-                  <div className="max-h-72 overflow-y-auto space-y-3 pr-1">
-                    {liveReaders.length === 0 ? (
-                      <div className="py-5 text-center text-xs font-semibold text-[#64748B] dark:text-slate-400">
-                        Пока никто из вошедших участников не открыл этот чат после сообщения.
-                      </div>
-                    ) : (
-                      <div className="space-y-1.5">
-                        {liveReaders.map((reader) => (
-                          <div
-                            key={reader.readerKey}
-                            className="px-3 py-2 rounded-2xl bg-white dark:bg-slate-800 border border-[#DCE8F5] dark:border-slate-700 flex items-center justify-between gap-2.5"
-                          >
-                            <div className="flex items-center gap-2.5 min-w-0">
-                              <span
-                                className={`w-8 h-8 rounded-full border border-[#0E2954]/40 text-[10.5px] font-black flex items-center justify-center shrink-0 ${getAvatarBg(
-                                  reader.readerKey,
-                                  reader.readerRole === 'ustaz'
-                                )}`}
-                              >
-                                {getInitials(reader.readerName)}
-                              </span>
-                              <div className="min-w-0">
-                                <div className="text-xs font-extrabold text-[#0E2954] dark:text-white truncate">
-                                  {reader.readerName}
-                                </div>
-                                <div className="text-[10.5px] font-semibold text-[#1D4ED8] dark:text-sky-300">
-                                  {reader.readerRole === 'ustaz'
-                                    ? 'Устаз'
-                                    : `Ученик ${className}`}
-                                </div>
-                              </div>
-                            </div>
-                            <span className="text-[10.5px] font-mono-tabular font-bold text-[#64748B] dark:text-slate-400 shrink-0">
-                              {formatMessageClock(reader.lastReadAtMs)}
-                            </span>
-                          </div>
-                        ))}
-                      </div>
-                    )}
-
-                    {liveUnread.length > 0 && (
-                      <div className="space-y-1.5 pt-1">
-                        <div className="text-[10.5px] font-extrabold uppercase tracking-wider text-[#64748B] dark:text-slate-400 px-1">
-                          Ещё не прочитали ({liveUnread.length})
-                        </div>
-                        {liveUnread.map((item) => (
-                          <div
-                            key={item.key}
-                            className="px-3 py-2 rounded-2xl bg-slate-50/90 dark:bg-slate-800/45 border border-[#DCE8F5]/80 dark:border-slate-800 flex items-center justify-between gap-2.5 opacity-80"
-                          >
-                            <div className="flex items-center gap-2.5 min-w-0">
-                              <span
-                                className={`w-7 h-7 rounded-full border border-[#0E2954]/30 text-[10px] font-black flex items-center justify-center shrink-0 ${getAvatarBg(
-                                  item.key,
-                                  item.role === 'ustaz'
-                                )}`}
-                              >
-                                {getInitials(item.name)}
-                              </span>
-                              <div className="min-w-0">
-                                <div className="text-xs font-bold text-[#0E2954] dark:text-slate-200 truncate">
-                                  {item.name}
-                                </div>
-                                <div className="text-[10px] font-medium text-[#64748B] dark:text-slate-400">
-                                  {item.lastSeenMs > 0
-                                    ? `Был(а) в чате в ${formatMessageClock(item.lastSeenMs)}`
-                                    : 'Ещё не открывал(а) чат'}
-                                </div>
-                              </div>
-                            </div>
-                          </div>
-                        ))}
-                      </div>
-                    )}
-                  </div>
-
-                  <p className="text-[11px] text-center text-[#64748B] dark:text-slate-400">
-                    Отмечаются только участники, которые вошли в аккаунт и открыли этот чат.
-                  </p>
-                </div>
-              </motion.div>
-            </motion.div>
-          );
-        })()}
-      </AnimatePresence>
-
       {/* Photo Lightbox Preview Modal */}
       <AnimatePresence>
         {lightboxImageUrl && (
@@ -7178,6 +8866,17 @@ const ChatViewInner: React.FC<ChatViewProps> = ({
           </motion.div>
         )}
       </AnimatePresence>
+      {/* Telegram-style Message Evaporation Dust Particles */}
+      <MessageEvaporationOverlay
+        bursts={evaporationBursts}
+        onBurstComplete={handleEvaporationComplete}
+      />
+      {/* User / Staff Profile Card Modal */}
+      <UserProfileCardModal
+        profile={activeProfileCard}
+        onClose={() => setActiveProfileCard(null)}
+        shouldAnimate={shouldAnimate}
+      />
     </motion.div>
   );
 };

@@ -1,28 +1,24 @@
 import React, { useRef, useState } from 'react';
 import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
 import {
-  ArrowRight,
-  BookOpen,
   Bookmark,
-  CalendarDays,
   Check,
-  ChevronDown,
-  ChevronUp,
   Download,
   ExternalLink,
-  GraduationCap,
-  HelpCircle,
+  HardDrive,
   Lock,
-  NotebookPen,
+  MessageSquare,
+  Monitor,
+  Moon,
   Palette,
   Plus,
   Printer,
   RotateCcw,
   Sliders,
   Sparkles,
+  Sun,
   Trash2,
   Upload,
-  Users,
   Video,
 } from 'lucide-react';
 import {
@@ -31,6 +27,16 @@ import {
   AppSettings,
   BorderStyle,
   CardShape,
+  ChatAnimationLevel,
+  ChatBubbleStyle,
+  ChatBubbleWidth,
+  ChatComposerHeight,
+  ChatDensity,
+  ChatDoubleTapEmoji,
+  ChatFontSize,
+  ChatSettings,
+  ChatWallpaper,
+  DEFAULT_CHAT_SETTINGS,
   FontScale,
   getSubjectStyle,
   KNOWN_SUBJECTS,
@@ -38,13 +44,13 @@ import {
   SUBJECT_COLOR_PRESETS,
   SubjectColorKey,
   TableDensity,
-  ThemeId,
+  ThemeMode,
 } from '../data/schoolData';
 import { sanitizeHttpUrl } from '../utils/urlSafety';
 import { PosterFrame, PosterHeroHeader } from './PosterHeader';
 import { PWAInstallSettingsCard } from './PWAInstallBanner';
 
-export type SettingsShelf = 'appearance' | 'school' | 'links' | 'backup';
+export type SettingsShelf = 'appearance' | 'chat' | 'school' | 'links' | 'backup';
 
 interface SettingsViewProps {
   settings: AppSettings;
@@ -58,183 +64,69 @@ interface SettingsViewProps {
   ) => void;
 }
 
-type HelpAudience = 'student' | 'parent';
-
 const SETTINGS_SHELVES: Array<{
   id: SettingsShelf;
   label: string;
   Icon: typeof Palette;
 }> = [
-  { id: 'appearance', label: 'Цвета и вид', Icon: Palette },
-  { id: 'school', label: 'Учёба и анимации', Icon: Sparkles },
-  { id: 'links', label: 'Ссылки на уроки', Icon: Video },
-  { id: 'backup', label: 'Помощь и копия', Icon: HelpCircle },
+  { id: 'appearance', label: 'Вид', Icon: Palette },
+  { id: 'chat', label: 'Чат', Icon: MessageSquare },
+  { id: 'school', label: 'Учёба', Icon: Sparkles },
+  { id: 'links', label: 'Ссылки', Icon: Video },
+  { id: 'backup', label: 'Данные', Icon: HardDrive },
 ];
 
-const HELP_STEPS: Record<
-  HelpAudience,
-  Array<{
-    id: string;
-    shortTitle: string;
-    title: string;
-    description: string;
-    tips: string[];
-    actionLabel: string;
-    targetTab?: 'schedule' | 'homework' | 'gradebook' | 'leaderboard' | 'chat';
-    targetShelf?: SettingsShelf;
-  }>
-> = {
-  student: [
-    {
-      id: 'step-schedule',
-      shortTitle: '1. Уроки и вход',
-      title: 'Расписание класса 5М и вход на онлайн-урок',
-      description:
-        'На главной странице всегда видно расписание с воскресенья по четверг и текущее время. Нажмите на любой предмет в таблице — откроется окно с кнопкой видеоурока.',
-      tips: [
-        'Зелёная надпись «Идёт сейчас» подсказывает, какой урок проходит прямо сейчас.',
-        'Внизу под расписанием можно отмечать готовность перед началом занятий.',
-        'Нажав на предмет, можно сразу посмотреть свои оценки или записать ДЗ.',
-      ],
-      actionLabel: 'Перейти в Расписание',
-      targetTab: 'schedule',
-    },
-    {
-      id: 'step-hw',
-      shortTitle: '2. Задания и таймер',
-      title: 'Дневник домашних заданий и таймер учёбы',
-      description:
-        'Записывайте домашние задания, чтобы ничего не забыть. Выберите предмет, напишите задание (или нажмите готовую фразу в «Быстрой вставке») и нажмите «Добавить».',
-      tips: [
-        'Кнопка «Срок и важность» позволяет указать дату сдачи и пометить важное задание.',
-        'Ставьте галочку слева от задания, когда выполните его.',
-        'Справа работает таймер учёбы (по умолчанию 25 минут) и перерыва.',
-      ],
-      actionLabel: 'Открыть Дневник ДЗ',
-      targetTab: 'homework',
-    },
-    {
-      id: 'step-grades',
-      shortTitle: '3. Мои оценки',
-      title: 'Электронный журнал, «Мой дневник» и расчёт балла',
-      description:
-        'Журнал автоматически загружает оценки класса 5М из Google Таблицы без паролей. Выберите своё имя в выпадающем списке один раз — приложение запомнит вас.',
-      tips: [
-        'Вкладка «Мой дневник» собирает все ваши предметы и оценки на одном экране.',
-        'Кнопка «Что если получу...» помогает посчитать, как изменится средний балл после новой оценки.',
-        'Четверти с замочком 🔒 откроются автоматически, когда появятся оценки.',
-      ],
-      actionLabel: 'Открыть Журнал',
-      targetTab: 'gradebook',
-    },
-    {
-      id: 'step-chat',
-      shortTitle: '4. Чат класса 5М',
-      title: 'Общий чат, личка с устазами и голосовые сообщения',
-      description:
-        'Во вкладке «Чат» доступны общий чат класса 5М, личная переписка с устазами и объявления. Почта и телефон не нужны — выберите своё имя и введите свой личный пароль.',
-      tips: [
-        'В «Общем чате» переписываются и ученики, и устазы — видны все прошлые сообщения и голосовые.',
-        'Чтобы отправлять текстовые и голосовые сообщения, сначала войдите в свой аккаунт ученика.',
-        'В «Личке с устазом» переписка видна только вам и устазам.',
-      ],
-      actionLabel: 'Открыть Чат',
-      targetTab: 'chat',
-    },
-    {
-      id: 'step-links',
-      shortTitle: '5. Ссылки и цвета',
-      title: 'Ссылки на уроки и цвета оформления',
-      description:
-        'Во вкладке «Ссылки на уроки» закрепите общую или предметные ссылки Zoom/Meet, а во вкладке «Цвета и вид» выберите удобную тему.',
-      tips: [
-        'Во вкладке «Ссылки на уроки» нажмите «Сделать мои ссылки по умолчанию», чтобы адреса сохранились даже после сброса.',
-        'Во вкладке «Цвета и вид» можно включить тёмную тему или крупный шрифт.',
-      ],
-      actionLabel: 'Настроить ссылки',
-      targetShelf: 'links',
-    },
-  ],
-  parent: [
-    {
-      id: 'parent-grades',
-      shortTitle: '1. Оценки ребёнка',
-      title: 'Как быстро посмотреть успеваемость по всем предметам',
-      description:
-        'Откройте раздел «Журнал» и выберите вкладку «Мой дневник». Затем нажмите на имя вашего ребёнка в списке класса 5М — оно сохранится для следующих визитов.',
-      tips: [
-        'Сверху сразу виден общий средний балл и количество пятёрок, четвёрок, троек.',
-        'На карточке каждого предмета указана подсказка: например, сколько пятёрок нужно до «5».',
-        'Нажмите «Показывать даты», чтобы видеть, за какой именно день выставлена оценка.',
-      ],
-      actionLabel: 'Открыть Журнал',
-      targetTab: 'gradebook',
-    },
-    {
-      id: 'parent-schedule',
-      shortTitle: '2. Время уроков',
-      title: 'Контроль расписания и подключение к видеоурокам',
-      description:
-        'Во вкладке «Расписание» показано точное время каждого урока (с 8:00 до 12:00, с воскресенья по четверг) и кнопка быстрого входа в видеоконференцию.',
-      tips: [
-        'Расписание класса 5М зафиксировано — ребёнок не сможет случайно его удалить.',
-        'При нажатии на любой предмет откроется ссылка на урок и последние оценки по нему.',
-        'Чек-лист внизу помогает ребёнку проверить готовность: вода, тетрадь, тишина.',
-      ],
-      actionLabel: 'Открыть Расписание',
-      targetTab: 'schedule',
-    },
-    {
-      id: 'parent-hw',
-      shortTitle: '3. Проверка ДЗ',
-      title: 'Проверка домашних заданий и самостоятельная работа',
-      description:
-        'Во вкладке «Дневник ДЗ» ребёнок отмечает выполненные задания. Вы сразу видите вкладки «Сделать» и «Готово», чтобы проверить, что ещё осталось.',
-      tips: [
-        'Важные задания выделены заметным значком и всегда видны в списке.',
-        'Справа встроен спокойный таймер: ребёнок учится работать по 20–25 минут без отвлечений.',
-      ],
-      actionLabel: 'Открыть Дневник ДЗ',
-      targetTab: 'homework',
-    },
-    {
-      id: 'parent-transfer',
-      shortTitle: '4. Перенос и сброс',
-      title: 'Перенос настроек на другое устройство',
-      description:
-        'Оценки хранятся в облачной Google Таблице и видны с любого телефона. А личные ссылки на уроки и список ДЗ сохраняются на текущем устройстве.',
-      tips: [
-        'Чтобы перенести ссылки и ДЗ на другой телефон или планшет, нажмите «Скачать копию в файл» ниже.',
-        'На новом устройстве нажмите «Загрузить из файла» и выберите скачанный файл.',
-        'Если ребёнок сбил цвета, кнопка «Сбросить оформление и ДЗ» вернёт стандартный вид 5М (ссылки останутся).',
-      ],
-      actionLabel: 'Настроить ссылки',
-      targetShelf: 'links',
-    },
-  ],
-};
+type ChatSettingSection =
+  | 'all'
+  | 'text'
+  | 'wallpaper'
+  | 'animations'
+  | 'input'
+  | 'unread';
 
-const HELP_FAQ: Array<{ id: string; q: string; a: string }> = [
+const CHAT_WALLPAPER_OPTIONS: Array<{
+  id: ChatWallpaper;
+  name: string;
+  previewCls: string;
+}> = [
   {
-    id: 'faq-login',
-    q: 'Нужно ли указывать почту или телефон для Журнала и Чата?',
-    a: 'Нет! Ни почта, ни номер телефона не нужны. Расписание, ДЗ и Журнал открываются сразу. Для отправки текстовых и голосовых сообщений в Чате каждый ученик 5М входит под своим именем и личным лёгким паролем.',
+    id: 'sky',
+    name: 'Небо',
+    previewCls: 'bg-gradient-to-br from-[#DDF2FE] via-[#F2FAFF] to-[#FFFDF5]',
   },
   {
-    id: 'faq-lock',
-    q: 'Почему на 2, 3 или 4 четверти нарисован замочек 🔒?',
-    a: 'Замочек показывает, что эта четверть ещё не началась или оценки за неё пока не выставлены в таблице. Как только появятся первые оценки, четверть откроется автоматически.',
+    id: 'dots',
+    name: 'Точки',
+    previewCls:
+      'bg-[#F0F7FD] bg-[radial-gradient(#93C5FD_1.2px,transparent_1.2px)] [background-size:10px_10px]',
   },
   {
-    id: 'faq-marks',
-    q: 'Что означают значки ✅, ❌ и Н в журнале?',
-    a: '✅ — домашнее задание выполнено; ❌ — домашнее задание не выполнено; Н — ученик отсутствовал на уроке; Ч — итоговая оценка за четверть.',
+    id: 'grid',
+    name: 'Тетрадь',
+    previewCls:
+      'bg-[#FFFDF5] bg-[linear-gradient(to_right,#BFDBFE_1px,transparent_1px),linear-gradient(to_bottom,#BFDBFE_1px,transparent_1px)] [background-size:12px_12px]',
   },
   {
-    id: 'faq-links',
-    q: 'Почему ссылки или настройки иногда нужно было обновлять?',
-    a: 'Мы исправили это: теперь любое переключение темы, анимаций, таймера и ссылок сохраняется и применяется мгновенно, без перезагрузки. А кнопка «Сделать мои ссылки по умолчанию» закрепляет ваши адреса уроков даже после сброса.',
+    id: 'warm',
+    name: 'Крем',
+    previewCls: 'bg-gradient-to-br from-[#FEF3C7] via-[#FFFDF5] to-[#FFEDD5]',
   },
+  {
+    id: 'mint',
+    name: 'Мята',
+    previewCls: 'bg-gradient-to-br from-[#DCFCE7] via-[#F0FDF4] to-[#E0F2FE]',
+  },
+  {
+    id: 'lavender',
+    name: 'Лаванда',
+    previewCls: 'bg-gradient-to-br from-[#EDE9FE] via-[#FAF5FF] to-[#E0F2FE]',
+  },
+  {
+    id: 'midnight',
+    name: 'Ночь',
+    previewCls: 'bg-gradient-to-br from-[#0B1528] via-[#13223D] to-[#1E3A5F]',
+  },
+  { id: 'plain', name: 'Чистый', previewCls: 'bg-white dark:bg-slate-900' },
 ];
 
 export const SettingsView: React.FC<SettingsViewProps> = ({
@@ -252,10 +144,13 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
       ? 'off'
       : settings.animationIntensity || 'playful';
   const shouldAnimate = effectiveIntensity !== 'off';
-  const activeTheme = APP_THEMES[settings.theme] || APP_THEMES.sunny;
+
+  const currentThemeMode: ThemeMode =
+    settings.themeMode || (settings.theme === 'night' ? 'dark' : 'light');
+  const activeTheme =
+    currentThemeMode === 'dark' ? APP_THEMES.night : APP_THEMES.sunny;
 
   const [activeShelf, setActiveShelf] = useState<SettingsShelf>('appearance');
-
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const savedTimerRef = useRef<number | null>(null);
   const [savedToast, setSavedToast] = useState(false);
@@ -268,18 +163,34 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   );
   const [confirmReset, setConfirmReset] = useState(false);
   const [newChecklistLabel, setNewChecklistLabel] = useState('');
+  const [chatSection, setChatSection] = useState<ChatSettingSection>('all');
 
-  // Interactive Help & Hints state
-  const [helpAudience, setHelpAudience] = useState<HelpAudience>('student');
-  const [activeHelpStepIdx, setActiveHelpStepIdx] = useState(0);
-  const [openFaqId, setOpenFaqId] = useState<string | null>('faq-login');
-  const [openShelfHint, setOpenShelfHint] = useState<SettingsShelf | null>(null);
+  const chatCfg: ChatSettings = {
+    ...DEFAULT_CHAT_SETTINGS,
+    ...(settings.chatSettings || {}),
+  };
 
   const applySetting = (patch: Partial<AppSettings>) => {
     onUpdateSettings(patch);
     setSavedToast(true);
     if (savedTimerRef.current) window.clearTimeout(savedTimerRef.current);
-    savedTimerRef.current = window.setTimeout(() => setSavedToast(false), 1800);
+    savedTimerRef.current = window.setTimeout(() => setSavedToast(false), 1600);
+  };
+
+  const applyChatSetting = (patch: Partial<ChatSettings>) => {
+    applySetting({
+      chatSettings: {
+        ...chatCfg,
+        ...patch,
+      },
+    });
+  };
+
+  const applyThemeMode = (mode: ThemeMode) => {
+    applySetting({
+      themeMode: mode,
+      theme: mode === 'dark' ? 'night' : 'sunny',
+    });
   };
 
   const handleFileImport = (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -290,8 +201,8 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
       const ok = onImportBackup(String(reader.result || ''));
       setImportNotice(
         ok
-          ? 'Резервная копия успешно восстановлена.'
-          : 'Не удалось прочитать файл резервной копии.'
+          ? 'Резервная копия восстановлена.'
+          : 'Не удалось прочитать файл.'
       );
     };
     reader.readAsText(file);
@@ -302,18 +213,43 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
     settings.cardShape === 'pill'
       ? 'rounded-full'
       : settings.cardShape === 'rounded'
-      ? 'rounded-2xl'
-      : 'rounded-lg';
+        ? 'rounded-2xl'
+        : 'rounded-lg';
 
-  const currentHelpSteps = HELP_STEPS[helpAudience];
-  const currentHelpStep =
-    currentHelpSteps[activeHelpStepIdx] || currentHelpSteps[0];
+  const renderSwitchRow = (
+    key: string,
+    label: string,
+    checked: boolean,
+    onToggle: () => void
+  ) => (
+    <button
+      key={key}
+      type="button"
+      onClick={onToggle}
+      className="flex items-center justify-between gap-2.5 px-3 py-2 rounded-xl bg-white dark:bg-slate-900 border border-[#DCE8F5] dark:border-slate-700 cursor-pointer hover:border-[#1D4ED8]/50 text-left min-w-0"
+    >
+      <span className="text-[11.5px] font-bold text-[#0E2954] dark:text-slate-100 leading-snug min-w-0">
+        {label}
+      </span>
+      <span
+        className={`relative w-9 h-5 rounded-full transition-colors shrink-0 ${
+          checked ? 'bg-[#1D4ED8]' : 'bg-slate-300 dark:bg-slate-600'
+        }`}
+      >
+        <span
+          className={`absolute top-0.5 w-4 h-4 rounded-full bg-white shadow transition-transform ${
+            checked ? 'translate-x-4.5' : 'translate-x-0.5'
+          }`}
+        />
+      </span>
+    </button>
+  );
 
   return (
-    <div className="space-y-6 max-w-5xl mx-auto">
+    <div className="space-y-3 sm:space-y-4 max-w-4xl mx-auto">
       <PosterHeroHeader
-        title="Настройки и помощь"
-        badgeText={`${settings.className} · Подсказки и оформление`}
+        title="Настройки"
+        badgeText={settings.className}
         frameColorHex={activeTheme.frameOuterHex}
         animationIntensity={effectiveIntensity}
         compact
@@ -322,62 +258,84 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
       <PosterFrame
         frameColorHex={activeTheme.frameOuterHex}
         borderStyle={settings.borderStyle}
-        innerClassName="p-4 sm:p-8"
+        innerClassName="p-3 sm:p-5 overflow-hidden"
       >
-        {/* Header */}
-        <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4 pb-5 border-b border-[#E2E8F0] dark:border-slate-800">
-          <div>
-            <h2 className="font-display font-black text-xl sm:text-2xl text-[#0E2954] dark:text-white flex items-center gap-2">
-              <Sliders className="w-5 h-5 text-[#1D4ED8] dark:text-sky-300" />
-              Параметры и подсказки
+        {/* Compact Header + Tiny Light/Dark/System Switcher */}
+        <div className="flex flex-wrap items-center justify-between gap-2.5 pb-3 border-b border-[#E2E8F0] dark:border-slate-800">
+          <div className="flex items-center gap-2 min-w-0">
+            <Sliders className="w-4 h-4 text-[#1D4ED8] dark:text-sky-300 shrink-0" />
+            <h2 className="font-display font-black text-base sm:text-lg text-[#0E2954] dark:text-white truncate">
+              Параметры
             </h2>
-            <p className="mt-1 text-xs sm:text-sm text-[#475569] dark:text-slate-400">
-              Всё сохраняется сразу после нажатия — перезагружать страницу не нужно.
-            </p>
-          </div>
-          <div className="flex flex-wrap items-center gap-2">
             <AnimatePresence>
               {savedToast && (
                 <motion.span
                   initial={{ opacity: 0, scale: 0.9 }}
                   animate={{ opacity: 1, scale: 1 }}
                   exit={{ opacity: 0, scale: 0.9 }}
-                  className="inline-flex items-center gap-1 px-3 py-1.5 rounded-full bg-[#DCFCE7] text-[#166534] border border-[#2BB656] text-xs font-extrabold whitespace-nowrap"
+                  className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-[#DCFCE7] text-[#166534] border border-[#2BB656] text-[10.5px] font-extrabold whitespace-nowrap"
                 >
-                  <Check className="w-3.5 h-3.5" />
-                  Сохранено
+                  <Check className="w-3 h-3" />
+                  OK
                 </motion.span>
               )}
             </AnimatePresence>
-            <motion.button
-              type="button"
-              whileHover={shouldAnimate ? { scale: 1.03 } : undefined}
-              whileTap={shouldAnimate ? { scale: 0.96 } : undefined}
-              onClick={() => setActiveShelf('backup')}
-              className={`inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-extrabold rounded-xl border-2 transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
-                activeShelf === 'backup'
-                  ? 'bg-[#FFE135] border-[#0E2954] text-[#0E2954]'
-                  : 'bg-[#E5F6FE] dark:bg-sky-950/60 border-[#1D4ED8]/40 dark:border-sky-700 text-[#0E2954] dark:text-sky-200 hover:bg-[#D5EFFC]'
-              }`}
+          </div>
+
+          <div className="flex items-center gap-1.5 flex-wrap">
+            {/* Compact 3-way Light / Dark / System Switcher */}
+            <div
+              role="group"
+              aria-label="Тема оформления"
+              className="inline-flex items-center p-0.5 rounded-xl bg-[#F1F5F9] dark:bg-slate-800 border border-[#CBD8E6] dark:border-slate-700"
             >
-              <HelpCircle className="w-3.5 h-3.5" />
-              Как пользоваться?
-            </motion.button>
-            <motion.button
+              {(
+                [
+                  { id: 'light', label: 'Свет', Icon: Sun },
+                  { id: 'dark', label: 'Тьма', Icon: Moon },
+                  { id: 'system', label: 'Авто', Icon: Monitor },
+                ] as const
+              ).map(({ id, label, Icon }) => {
+                const active = currentThemeMode === id;
+                return (
+                  <button
+                    key={id}
+                    type="button"
+                    onClick={() => applyThemeMode(id)}
+                    title={
+                      id === 'light'
+                        ? 'Светлая тема'
+                        : id === 'dark'
+                          ? 'Тёмная тема'
+                          : 'Системная тема'
+                    }
+                    className={`inline-flex items-center gap-1 px-2 py-1 rounded-lg text-[11px] font-extrabold transition-colors cursor-pointer whitespace-nowrap ${
+                      active
+                        ? 'bg-[#FFE135] text-[#0E2954] shadow-2xs'
+                        : 'text-[#475569] dark:text-slate-300 hover:text-[#0E2954] dark:hover:text-white'
+                    }`}
+                  >
+                    <Icon className="w-3.5 h-3.5 shrink-0" />
+                    <span className="hidden min-[380px]:inline">{label}</span>
+                  </button>
+                );
+              })}
+            </div>
+
+            <button
               type="button"
-              whileHover={shouldAnimate ? { scale: 1.03 } : undefined}
-              whileTap={shouldAnimate ? { scale: 0.96 } : undefined}
               onClick={() => window.print()}
-              className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-bold bg-[#F8FBFE] dark:bg-slate-800 border-2 border-[#1D4ED8]/35 dark:border-slate-700 text-[#0E2954] dark:text-white rounded-xl hover:bg-[#E5F6FE] whitespace-nowrap shrink-0 cursor-pointer"
+              title="Печать"
+              aria-label="Печать"
+              className="inline-flex items-center justify-center w-8 h-8 bg-[#F8FBFE] dark:bg-slate-800 border border-[#1D4ED8]/35 dark:border-slate-700 text-[#0E2954] dark:text-white rounded-xl hover:bg-[#E5F6FE] cursor-pointer shrink-0"
             >
               <Printer className="w-3.5 h-3.5" />
-              Печать
-            </motion.button>
+            </button>
           </div>
         </div>
 
-        {/* Organized Shelf Switcher Tabs (4 balanced shelves) */}
-        <div className="mt-5 grid grid-cols-2 lg:grid-cols-4 gap-2 p-1.5 bg-[#F1F5F9] dark:bg-slate-800/80 rounded-2xl">
+        {/* Compact 5-Shelf Navigation Bar */}
+        <div className="mt-3 grid grid-cols-5 gap-1 p-1 bg-[#F1F5F9] dark:bg-slate-800/80 rounded-xl">
           {SETTINGS_SHELVES.map(({ id, label, Icon }) => {
             const isActive = activeShelf === id;
             return (
@@ -385,580 +343,977 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                 key={id}
                 type="button"
                 onClick={() => setActiveShelf(id)}
-                className={`relative flex items-center justify-center gap-1.5 py-2.5 px-2.5 rounded-xl text-xs sm:text-sm font-bold transition-colors cursor-pointer ${
+                className={`flex flex-col sm:flex-row items-center justify-center gap-0.5 sm:gap-1.5 py-1.5 px-1 sm:px-2 rounded-lg text-[10.5px] sm:text-xs font-extrabold transition-colors cursor-pointer min-w-0 ${
                   isActive
-                    ? 'bg-[#FFE135] text-[#0E2954] border border-[#0E2954]/25 shadow-xs'
+                    ? 'bg-[#FFE135] text-[#0E2954] border border-[#0E2954]/20 shadow-2xs'
                     : 'text-[#475569] dark:text-slate-300 hover:text-[#0E2954] dark:hover:text-white'
                 }`}
               >
-                <Icon className="w-4 h-4 shrink-0" />
-                <span className="truncate">{label}</span>
+                <Icon className="w-3.5 h-3.5 shrink-0" />
+                <span className="truncate max-w-full">{label}</span>
               </button>
             );
           })}
         </div>
 
-        {/* Shelf Content (instant switch without blocking exit wait) */}
+        {/* 1. APPEARANCE SHELF (compact!) */}
         {activeShelf === 'appearance' && (
           <motion.div
             key="shelf-appearance"
-            initial={shouldAnimate ? { opacity: 0, y: 6 } : false}
+            initial={shouldAnimate ? { opacity: 0, y: 4 } : false}
             animate={{ opacity: 1, y: 0 }}
-            transition={{ duration: 0.16 }}
-            className="pt-6 space-y-6"
+            transition={{ duration: 0.14 }}
+            className="pt-3.5 space-y-3.5"
           >
-              {/* Contextual Interactive Hint for Appearance Shelf */}
-              <div className="rounded-2xl bg-[#F8FBFE] dark:bg-slate-800/60 border border-[#DCE8F5] dark:border-slate-700 overflow-hidden">
-                <button
-                  type="button"
-                  onClick={() =>
-                    setOpenShelfHint((prev) =>
-                      prev === 'appearance' ? null : 'appearance'
-                    )
-                  }
-                  className="w-full px-4 py-2.5 flex items-center justify-between gap-2 text-left text-xs font-bold text-[#1D4ED8] dark:text-sky-300 cursor-pointer hover:bg-[#E5F6FE]/50 dark:hover:bg-slate-800"
-                >
-                  <span className="inline-flex items-center gap-2">
-                    <HelpCircle className="w-4 h-4 shrink-0" />
-                    Подсказка: как изменить цвета, форму карточек и размер текста
-                  </span>
-                  {openShelfHint === 'appearance' ? (
-                    <ChevronUp className="w-4 h-4 shrink-0" />
-                  ) : (
-                    <ChevronDown className="w-4 h-4 shrink-0" />
-                  )}
-                </button>
-                <AnimatePresence>
-                  {openShelfHint === 'appearance' && (
-                    <motion.div
-                      initial={shouldAnimate ? { opacity: 0, height: 0 } : false}
-                      animate={{ opacity: 1, height: 'auto' }}
-                      exit={shouldAnimate ? { opacity: 0, height: 0 } : undefined}
-                      className="overflow-hidden"
-                    >
-                      <div className="px-4 pb-3.5 pt-1 text-xs text-[#334E7B] dark:text-slate-300 space-y-1.5 border-t border-[#DCE8F5] dark:border-slate-700">
-                        <p>
-                          1. Нажмите на любую из 8 карточек ниже, чтобы поменять фон и цвета всего сайта (есть светлые и тёмные темы для вечера).
-                        </p>
-                        <p>
-                          2. В блоке «Живой предпросмотр» сразу видно, как выглядят уроки и рамки в выбранном стиле.
-                        </p>
-                        <p>
-                          3. Если текст кажется мелким — выберите «Крупный» в пункте «Размер шрифта уроков».
-                        </p>
-                      </div>
-                    </motion.div>
-                  )}
-                </AnimatePresence>
-              </div>
-
-              {/* Live Mini Poster Preview */}
-              <div className="p-4 rounded-2xl bg-gradient-to-r from-[#E5F6FE] via-[#FFFDF5] to-[#FEF3C7] dark:from-slate-800 dark:via-slate-900 dark:to-slate-800 border-2 border-[#1D4ED8]/40 dark:border-slate-700 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-                <div>
-                  <span className="text-[11px] font-bold uppercase tracking-wide text-[#1D4ED8] dark:text-sky-300">
-                    Живой предпросмотр стиля 5М
-                  </span>
-                  <p className="text-xs text-[#475569] dark:text-slate-300 mt-0.5">
-                    Так выглядят таблица, рамки и капсулы уроков с выбранными настройками.
-                  </p>
+            {/* Theme Mode Row + Responsive Non-Overflowing Subject Preview */}
+            <div className="p-3 rounded-2xl bg-[#F8FBFE] dark:bg-slate-800/60 border border-[#DCE8F5] dark:border-slate-700 flex flex-col sm:flex-row sm:items-center justify-between gap-3 overflow-hidden">
+              <div className="min-w-0 space-y-1">
+                <div className="text-[11px] font-extrabold uppercase tracking-wide text-[#1D4ED8] dark:text-sky-300">
+                  Тема и предпросмотр
                 </div>
-
-                <div
-                  className="p-1.5 rounded-2xl border-2 border-[#1D4ED8] shrink-0"
-                  style={{ backgroundColor: activeTheme.frameOuterHex }}
-                >
-                  <div className="bg-white dark:bg-slate-900 border-2 border-[#1D4ED8] rounded-xl px-3 py-2 flex items-center gap-2">
-                    {['Русский', 'Математика', 'История'].map((subj) => {
-                      const st = getSubjectStyle(subj, settings.subjectColors);
-                      return (
-                        <span
-                          key={subj}
-                          className={`px-2.5 py-1 ${previewShapeClass} border-b-2 font-display font-extrabold ${
-                            settings.fontScale === 'large' ? 'text-sm' : 'text-xs'
-                          } ${st.bg} ${st.text} ${st.border}`}
-                        >
-                          {subj}
-                        </span>
-                      );
-                    })}
-                  </div>
-                </div>
-              </div>
-
-              {/* 8 Curated Themes */}
-              <div>
-                <h3 className="font-display font-extrabold text-lg text-[#0E2954] dark:text-white mb-3">
-                  Цветовая тема оформления ({Object.keys(APP_THEMES).length} тем)
-                </h3>
-                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
-                  {(Object.keys(APP_THEMES) as ThemeId[]).map((themeKey, idx) => {
-                    const t = APP_THEMES[themeKey];
-                    const isSelected = settings.theme === themeKey;
+                <div className="flex flex-wrap gap-1.5">
+                  {(
+                    [
+                      { id: 'light', label: 'Светлая', Icon: Sun },
+                      { id: 'dark', label: 'Тёмная', Icon: Moon },
+                      { id: 'system', label: 'Системная', Icon: Monitor },
+                    ] as const
+                  ).map(({ id, label, Icon }) => {
+                    const active = currentThemeMode === id;
                     return (
-                      <motion.button
-                        key={themeKey}
+                      <button
+                        key={id}
                         type="button"
-                        initial={shouldAnimate ? { opacity: 0, y: 8 } : false}
-                        animate={{ opacity: 1, y: 0 }}
-                        transition={{ duration: 0.2, delay: shouldAnimate ? idx * 0.025 : 0 }}
-                        whileHover={shouldAnimate ? { y: -2, scale: 1.02 } : undefined}
-                        whileTap={shouldAnimate ? { scale: 0.97 } : undefined}
-                        onClick={() => applySetting({ theme: themeKey })}
-                        className={`text-left p-3.5 rounded-2xl border-2 transition-colors cursor-pointer ${
-                          isSelected
-                            ? 'border-[#1D4ED8] dark:border-[#FFD43B] bg-[#FFFDF8] dark:bg-slate-800 shadow-sm'
-                            : 'border-[#DCE8F5] dark:border-slate-800 bg-white dark:bg-slate-900 hover:border-[#94A3B8]'
+                        onClick={() => applyThemeMode(id)}
+                        className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl border text-xs font-bold cursor-pointer transition-colors ${
+                          active
+                            ? 'bg-[#0E2954] dark:bg-[#FFD43B] text-white dark:text-[#0E2954] border-[#0E2954] dark:border-[#FFD43B]'
+                            : 'bg-white dark:bg-slate-900 text-[#475569] dark:text-slate-300 border-[#CBD8E6] dark:border-slate-700 hover:border-[#1D4ED8]'
                         }`}
                       >
-                        <div className="flex items-center justify-between mb-2.5">
-                          <div className="flex items-center gap-1.5">
-                            {t.previewSwatches.map((hex, i) => (
-                              <span
-                                key={i}
-                                className="w-4 h-4 rounded-full border border-black/15"
-                                style={{ backgroundColor: hex }}
-                              />
-                            ))}
-                          </div>
-                          {isSelected && (
-                            <motion.span
-                              initial={shouldAnimate ? { scale: 0 } : false}
-                              animate={{ scale: 1 }}
-                              transition={{ type: 'spring', stiffness: 500, damping: 24 }}
-                              className="w-5 h-5 rounded-full bg-[#2BB656] text-white flex items-center justify-center"
-                            >
-                              <Check className="w-3.5 h-3.5" />
-                            </motion.span>
-                          )}
-                        </div>
-                        <div className="font-display font-bold text-sm text-[#0E2954] dark:text-white">
-                          {t.name}
-                        </div>
-                        <p className="mt-1 text-[11px] text-[#475569] dark:text-slate-400 leading-snug">
-                          {t.description}
-                        </p>
-                      </motion.button>
+                        <Icon className="w-3.5 h-3.5 shrink-0" />
+                        {label}
+                      </button>
                     );
                   })}
                 </div>
               </div>
 
-              {/* Border Style / Card Shape / Density / Font Scale */}
-              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 pt-5 border-t border-[#E2E8F0] dark:border-slate-800">
-                <div>
-                  <label className="block text-xs font-semibold text-[#475569] dark:text-slate-300 mb-1.5">
-                    Стиль рамок блоков
-                  </label>
-                  <div className="grid grid-cols-2 gap-1.5">
-                    {(
-                      [
-                        { id: 'poster', label: 'Постер 5М' },
-                        { id: 'classic', label: 'Классика' },
-                      ] as { id: BorderStyle; label: string }[]
-                    ).map((item) => (
-                      <motion.button
-                        key={item.id}
-                        type="button"
-                        whileTap={shouldAnimate ? { scale: 0.95 } : undefined}
-                        onClick={() => applySetting({ borderStyle: item.id })}
-                        className={`py-2 px-2 text-xs font-bold rounded-xl border cursor-pointer transition-colors ${
-                          settings.borderStyle === item.id
-                            ? 'bg-[#FFE135] text-[#0E2954] border-[#0E2954]/30'
-                            : 'bg-white dark:bg-slate-800 text-[#334E7B] dark:text-slate-300 border-[#CBD8E6] dark:border-slate-700'
-                        }`}
+              {/* Fixed Responsive Framed Pill Preview (never overflows!) */}
+              <div
+                className="p-1 rounded-2xl border-2 border-[#1D4ED8] w-full sm:w-auto max-w-full min-w-0 overflow-hidden"
+                style={{ backgroundColor: activeTheme.frameOuterHex }}
+              >
+                <div className="bg-white dark:bg-slate-900 border-2 border-[#1D4ED8] rounded-xl px-2.5 py-2 flex flex-wrap items-center justify-center gap-1.5 min-w-0">
+                  {['Русский', 'Математика', 'История'].map((subj) => {
+                    const st = getSubjectStyle(subj, settings.subjectColors);
+                    return (
+                      <span
+                        key={subj}
+                        className={`px-2 py-0.5 ${previewShapeClass} border-b-2 font-display font-extrabold whitespace-nowrap ${
+                          settings.fontScale === 'large'
+                            ? 'text-[13px]'
+                            : 'text-[11px]'
+                        } ${st.bg} ${st.text} ${st.border}`}
                       >
-                        {item.label}
-                      </motion.button>
-                    ))}
-                  </div>
-                </div>
-
-                <div>
-                  <label className="block text-xs font-semibold text-[#475569] dark:text-slate-300 mb-1.5">
-                    Форма карточек уроков
-                  </label>
-                  <div className="grid grid-cols-3 gap-1.5">
-                    {(
-                      [
-                        { id: 'pill', label: 'Капсулы' },
-                        { id: 'rounded', label: 'Плитки' },
-                        { id: 'square', label: 'Строгие' },
-                      ] as { id: CardShape; label: string }[]
-                    ).map((item) => (
-                      <motion.button
-                        key={item.id}
-                        type="button"
-                        whileTap={shouldAnimate ? { scale: 0.95 } : undefined}
-                        onClick={() => applySetting({ cardShape: item.id })}
-                        className={`py-2 px-1.5 text-xs font-bold rounded-xl border cursor-pointer transition-colors ${
-                          settings.cardShape === item.id
-                            ? 'bg-[#1D4ED8] dark:bg-[#FFD43B] text-white dark:text-[#0E2954] border-[#1D4ED8] dark:border-[#FFD43B]'
-                            : 'bg-white dark:bg-slate-800 text-[#334E7B] dark:text-slate-300 border-[#CBD8E6] dark:border-slate-700'
-                        }`}
-                      >
-                        {item.label}
-                      </motion.button>
-                    ))}
-                  </div>
-                </div>
-
-                <div>
-                  <label className="block text-xs font-semibold text-[#475569] dark:text-slate-300 mb-1.5">
-                    Плотность таблицы
-                  </label>
-                  <div className="grid grid-cols-3 gap-1.5">
-                    {(
-                      [
-                        { id: 'compact', label: 'Компакт' },
-                        { id: 'normal', label: 'Обычно' },
-                        { id: 'spacious', label: 'Широко' },
-                      ] as { id: TableDensity; label: string }[]
-                    ).map((item) => (
-                      <motion.button
-                        key={item.id}
-                        type="button"
-                        whileTap={shouldAnimate ? { scale: 0.95 } : undefined}
-                        onClick={() => applySetting({ tableDensity: item.id })}
-                        className={`py-2 px-1.5 text-xs font-bold rounded-xl border cursor-pointer transition-colors ${
-                          settings.tableDensity === item.id
-                            ? 'bg-[#1D4ED8] dark:bg-[#FFD43B] text-white dark:text-[#0E2954] border-[#1D4ED8] dark:border-[#FFD43B]'
-                            : 'bg-white dark:bg-slate-800 text-[#334E7B] dark:text-slate-300 border-[#CBD8E6] dark:border-slate-700'
-                        }`}
-                      >
-                        {item.label}
-                      </motion.button>
-                    ))}
-                  </div>
-                </div>
-
-                <div>
-                  <label className="block text-xs font-semibold text-[#475569] dark:text-slate-300 mb-1.5">
-                    Размер шрифта уроков
-                  </label>
-                  <div className="grid grid-cols-2 gap-1.5">
-                    {(
-                      [
-                        { id: 'normal', label: 'Обычный' },
-                        { id: 'large', label: 'Крупный' },
-                      ] as { id: FontScale; label: string }[]
-                    ).map((item) => (
-                      <motion.button
-                        key={item.id}
-                        type="button"
-                        whileTap={shouldAnimate ? { scale: 0.95 } : undefined}
-                        onClick={() => applySetting({ fontScale: item.id })}
-                        className={`py-2 px-2 text-xs font-bold rounded-xl border cursor-pointer transition-colors ${
-                          settings.fontScale === item.id
-                            ? 'bg-[#1D4ED8] dark:bg-[#FFD43B] text-white dark:text-[#0E2954] border-[#1D4ED8] dark:border-[#FFD43B]'
-                            : 'bg-white dark:bg-slate-800 text-[#334E7B] dark:text-slate-300 border-[#CBD8E6] dark:border-slate-700'
-                        }`}
-                      >
-                        {item.label}
-                      </motion.button>
-                    ))}
-                  </div>
+                        {subj}
+                      </span>
+                    );
+                  })}
                 </div>
               </div>
+            </div>
 
-              {/* Custom Subject Colors */}
-              <div className="pt-5 border-t border-[#E2E8F0] dark:border-slate-800">
-                <h3 className="text-sm font-bold text-[#0E2954] dark:text-white mb-2.5">
-                  Цвета предметов в расписании и заданиях
-                </h3>
-                <div className="flex flex-col sm:flex-row sm:items-center gap-3">
-                  <select
-                    value={editingColorSubject}
-                    onChange={(e) => setEditingColorSubject(e.target.value)}
-                    className="px-3.5 py-2 text-xs font-bold text-[#0E2954] dark:text-white bg-[#F8FBFE] dark:bg-slate-800 border border-[#CBD8E6] dark:border-slate-700 rounded-xl cursor-pointer"
-                  >
-                    {KNOWN_SUBJECTS.map((s) => (
-                      <option key={s} value={s}>
-                        {s}
-                      </option>
-                    ))}
-                  </select>
-
-                  <div className="flex flex-wrap items-center gap-2">
-                    {(Object.keys(SUBJECT_COLOR_PRESETS) as SubjectColorKey[]).map(
-                      (colorKey) => {
-                        const preset = SUBJECT_COLOR_PRESETS[colorKey];
-                        const current = getSubjectStyle(
-                          editingColorSubject,
-                          settings.subjectColors
-                        );
-                        const isActive = current.key === colorKey;
-                        return (
-                          <motion.button
-                            key={colorKey}
-                            type="button"
-                            whileHover={shouldAnimate ? { scale: 1.15 } : undefined}
-                            whileTap={shouldAnimate ? { scale: 0.92 } : undefined}
-                            onClick={() =>
-                              applySetting({
-                                subjectColors: {
-                                  ...settings.subjectColors,
-                                  [editingColorSubject]: colorKey,
-                                },
-                              })
-                            }
-                            className={`w-8 h-8 rounded-full border-2 flex items-center justify-center cursor-pointer ${
-                              isActive
-                                ? 'border-[#0E2954] dark:border-white scale-110'
-                                : 'border-transparent'
-                            }`}
-                            style={{ backgroundColor: preset.accentHex }}
-                            title={preset.label}
-                            aria-label={preset.label}
-                          >
-                            {isActive && (
-                              <Check className="w-4 h-4 text-white drop-shadow-xs" />
-                            )}
-                          </motion.button>
-                        );
-                      }
-                    )}
-                  </div>
-                </div>
-              </div>
-            </motion.div>
-          )}
-
-          {activeShelf === 'school' && (
-            <motion.div
-              key="shelf-school"
-              initial={shouldAnimate ? { opacity: 0, y: 6 } : false}
-              animate={{ opacity: 1, y: 0 }}
-              transition={{ duration: 0.16 }}
-              className="pt-6 space-y-6"
-            >
-              {/* Contextual Interactive Hint for Study & Animations Shelf */}
-              <div className="rounded-2xl bg-[#F8FBFE] dark:bg-slate-800/60 border border-[#DCE8F5] dark:border-slate-700 overflow-hidden">
-                <button
-                  type="button"
-                  onClick={() =>
-                    setOpenShelfHint((prev) =>
-                      prev === 'school' ? null : 'school'
-                    )
-                  }
-                  className="w-full px-4 py-2.5 flex items-center justify-between gap-2 text-left text-xs font-bold text-[#1D4ED8] dark:text-sky-300 cursor-pointer hover:bg-[#E5F6FE]/50 dark:hover:bg-slate-800"
-                >
-                  <span className="inline-flex items-center gap-2">
-                    <HelpCircle className="w-4 h-4 shrink-0" />
-                    Подсказка: зачем нужен таймер, чек-лист и настройка анимаций
-                  </span>
-                  {openShelfHint === 'school' ? (
-                    <ChevronUp className="w-4 h-4 shrink-0" />
-                  ) : (
-                    <ChevronDown className="w-4 h-4 shrink-0" />
-                  )}
-                </button>
-                <AnimatePresence>
-                  {openShelfHint === 'school' && (
-                    <motion.div
-                      initial={shouldAnimate ? { opacity: 0, height: 0 } : false}
-                      animate={{ opacity: 1, height: 'auto' }}
-                      exit={shouldAnimate ? { opacity: 0, height: 0 } : undefined}
-                      className="overflow-hidden"
-                    >
-                      <div className="px-4 pb-3.5 pt-1 text-xs text-[#334E7B] dark:text-slate-300 space-y-1.5 border-t border-[#DCE8F5] dark:border-slate-700">
-                        <p>
-                          • Если экран телефона тормозит или хочется меньше движения — поставьте анимации на «Плавные» или «Выкл».
-                        </p>
-                        <p>
-                          • Время «Таймера занятий» сразу обновится на странице «Дневник ДЗ».
-                        </p>
-                        <p>
-                          • Чек-лист готовности отображается внизу под расписанием — туда можно добавить свои напоминания перед уроком.
-                        </p>
-                      </div>
-                    </motion.div>
-                  )}
-                </AnimatePresence>
-              </div>
-
-              {/* Fixed Class 5М Notice */}
-              <div className="p-3.5 rounded-2xl bg-[#FFFDF5] dark:bg-slate-800/80 border-2 border-[#FFD43B] flex items-center gap-2.5 text-xs sm:text-sm text-[#0E2954] dark:text-slate-200">
-                <Lock className="w-4 h-4 text-[#D97706] shrink-0" />
-                <span>
-                  Приложение работает только для{' '}
-                  <strong>{settings.className}</strong> — название класса и расписание уроков зафиксированы.
-                </span>
-              </div>
-
-              {/* Animation Intensity + Default Timer */}
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                <div className="p-4 rounded-2xl bg-[#F8FBFE] dark:bg-slate-800/70 border border-[#DCE8F5] dark:border-slate-700">
-                  <label className="block text-xs font-bold text-[#0E2954] dark:text-white mb-2">
-                    Интенсивность анимаций в приложении
-                  </label>
-                  <div className="grid grid-cols-3 gap-2">
-                    {(
-                      [
-                        { id: 'playful', label: 'Яркие' },
-                        { id: 'subtle', label: 'Плавные' },
-                        { id: 'off', label: 'Выкл' },
-                      ] as { id: AnimationIntensity; label: string }[]
-                    ).map((opt) => (
-                      <motion.button
-                        key={opt.id}
-                        type="button"
-                        whileTap={shouldAnimate ? { scale: 0.95 } : undefined}
-                        onClick={() =>
-                          applySetting({
-                            animationIntensity: opt.id,
-                            enableAnimations: opt.id !== 'off',
-                          })
-                        }
-                        className={`py-2 px-2 text-xs font-bold rounded-xl border cursor-pointer transition-colors ${
-                          (settings.enableAnimations
-                            ? settings.animationIntensity
-                            : 'off') === opt.id
-                            ? 'bg-[#FFE135] text-[#0E2954] border-[#0E2954]/30'
-                            : 'bg-white dark:bg-slate-900 text-[#475569] dark:text-slate-300 border-[#CBD8E6] dark:border-slate-700'
-                        }`}
-                      >
-                        {opt.label}
-                      </motion.button>
-                    ))}
-                  </div>
-                </div>
-
-                <div className="p-4 rounded-2xl bg-[#F8FBFE] dark:bg-slate-800/70 border border-[#DCE8F5] dark:border-slate-700">
-                  <label className="block text-xs font-bold text-[#0E2954] dark:text-white mb-2">
-                    Таймер занятий по умолчанию
-                  </label>
-                  <div className="grid grid-cols-5 gap-1.5">
-                    {[15, 20, 25, 30, 40].map((mins) => (
-                      <button
-                        key={mins}
-                        type="button"
-                        onClick={() => applySetting({ pomodoroWorkMins: mins })}
-                        className={`py-2 text-xs font-mono-tabular font-bold rounded-xl border cursor-pointer transition-colors ${
-                          settings.pomodoroWorkMins === mins
-                            ? 'bg-[#1D4ED8] dark:bg-[#FFD43B] text-white dark:text-[#0E2954] border-[#1D4ED8]'
-                            : 'bg-white dark:bg-slate-900 text-[#475569] dark:text-slate-300 border-[#CBD8E6] dark:border-slate-700'
-                        }`}
-                      >
-                        {mins}м
-                      </button>
-                    ))}
-                  </div>
-                </div>
-              </div>
-
-              {/* School Name, Dua & Student Quote */}
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                <div>
-                  <label className="block text-xs font-semibold text-[#475569] dark:text-slate-300 mb-1.5">
-                    Название школы
-                  </label>
-                  <input
-                    type="text"
-                    value={settings.schoolName}
-                    onChange={(e) => applySetting({ schoolName: e.target.value })}
-                    className="w-full px-3.5 py-2.5 text-sm font-medium text-[#0E2954] dark:text-white bg-[#FFFDF8] dark:bg-slate-800 border border-[#CBD8E6] dark:border-slate-700 rounded-xl focus:outline-none focus:border-[#1D4ED8]"
-                  />
-                </div>
-
-                <div>
-                  <label className="block text-xs font-semibold text-[#475569] dark:text-slate-300 mb-1.5">
-                    Перевод дуа внизу расписания
-                  </label>
-                  <input
-                    type="text"
-                    value={settings.duaTranslation}
-                    onChange={(e) =>
-                      applySetting({ duaTranslation: e.target.value })
-                    }
-                    className="w-full px-3.5 py-2.5 text-sm font-medium text-[#0E2954] dark:text-white bg-[#FFFDF8] dark:bg-slate-800 border border-[#CBD8E6] dark:border-slate-700 rounded-xl focus:outline-none focus:border-[#1D4ED8]"
-                  />
-                </div>
-              </div>
-
+            {/* Compact Shape / Border / Density / Font Grid */}
+            <div className="grid grid-cols-1 min-[420px]:grid-cols-2 lg:grid-cols-4 gap-2.5">
               <div>
-                <label className="block text-xs font-semibold text-[#475569] dark:text-slate-300 mb-1.5">
-                  Личный девиз ученика в верхней строке
+                <label className="block text-[11px] font-bold text-[#475569] dark:text-slate-300 mb-1">
+                  Рамки
                 </label>
-                <input
-                  type="text"
-                  value={settings.studentQuote}
-                  onChange={(e) => applySetting({ studentQuote: e.target.value })}
-                  placeholder="Напишите свой мотивирующий девиз..."
-                  className="w-full px-3.5 py-2.5 text-sm font-medium text-[#0E2954] dark:text-white bg-[#FFFDF8] dark:bg-slate-800 border border-[#CBD8E6] dark:border-slate-700 rounded-xl focus:outline-none focus:border-[#1D4ED8]"
-                />
-                <div className="mt-2 flex flex-wrap gap-1.5">
-                  {STUDENT_QUOTES_PRESETS.map((q) => (
+                <div className="grid grid-cols-2 gap-1">
+                  {(
+                    [
+                      { id: 'poster', label: 'Постер' },
+                      { id: 'classic', label: 'Классика' },
+                    ] as { id: BorderStyle; label: string }[]
+                  ).map((item) => (
                     <button
-                      key={q}
+                      key={item.id}
                       type="button"
-                      onClick={() => applySetting({ studentQuote: q })}
-                      className="px-2.5 py-1 text-[11px] font-semibold bg-[#F8FBFE] dark:bg-slate-800 border border-[#CBD8E6] dark:border-slate-700 rounded-full text-[#475569] dark:text-slate-300 hover:bg-[#FFE135] hover:text-[#0E2954] cursor-pointer"
+                      onClick={() => applySetting({ borderStyle: item.id })}
+                      className={`py-1.5 px-1.5 text-[11px] font-bold rounded-lg border cursor-pointer truncate ${
+                        settings.borderStyle === item.id
+                          ? 'bg-[#FFE135] text-[#0E2954] border-[#0E2954]/30'
+                          : 'bg-white dark:bg-slate-800 text-[#334E7B] dark:text-slate-300 border-[#CBD8E6] dark:border-slate-700'
+                      }`}
                     >
-                      {q}
+                      {item.label}
                     </button>
                   ))}
                 </div>
               </div>
 
-              {/* Toggles */}
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                {[
-                  {
-                    key: 'showDecorations' as const,
-                    label: 'Иллюстрации постера (книги, самолётик, рюкзак, мечеть)',
-                  },
-                  {
-                    key: 'showReadinessChecklist' as const,
-                    label: 'Чек-лист готовности к урокам под расписанием',
-                  },
-                  {
-                    key: 'enableSound' as const,
-                    label: 'Мягкий звуковой сигнал окончания учебного таймера',
-                  },
-                  {
-                    key: 'showLiveClock' as const,
-                    label: 'Живой статус онлайн-урока и кнопка входа в видеозвонок',
-                  },
-                  {
-                    key: 'showDuaBanner' as const,
-                    label: 'Рамка дуа «رَبِّ زِدْنِي عِلْمًا» внизу расписания',
-                  },
-                ].map((toggle) => (
-                  <label
-                    key={toggle.key}
-                    className="flex items-center justify-between gap-3 p-3.5 rounded-2xl bg-[#F8FBFE] dark:bg-slate-800/70 border border-[#DCE8F5] dark:border-slate-700 cursor-pointer hover:border-[#1D4ED8]/50 transition-colors"
-                  >
-                    <span className="text-xs sm:text-sm font-medium text-[#0E2954] dark:text-slate-200">
-                      {toggle.label}
-                    </span>
-                    <input
-                      type="checkbox"
-                      checked={settings[toggle.key]}
-                      onChange={(e) =>
-                        applySetting({ [toggle.key]: e.target.checked })
-                      }
-                      className="w-4 h-4 accent-[#1D4ED8] dark:accent-[#FFD43B] cursor-pointer"
-                    />
-                  </label>
-                ))}
+              <div>
+                <label className="block text-[11px] font-bold text-[#475569] dark:text-slate-300 mb-1">
+                  Форма
+                </label>
+                <div className="grid grid-cols-3 gap-1">
+                  {(
+                    [
+                      { id: 'pill', label: 'Капс.' },
+                      { id: 'rounded', label: 'Плит.' },
+                      { id: 'square', label: 'Строг.' },
+                    ] as { id: CardShape; label: string }[]
+                  ).map((item) => (
+                    <button
+                      key={item.id}
+                      type="button"
+                      onClick={() => applySetting({ cardShape: item.id })}
+                      className={`py-1.5 px-1 text-[11px] font-bold rounded-lg border cursor-pointer truncate ${
+                        settings.cardShape === item.id
+                          ? 'bg-[#1D4ED8] dark:bg-[#FFD43B] text-white dark:text-[#0E2954] border-[#1D4ED8] dark:border-[#FFD43B]'
+                          : 'bg-white dark:bg-slate-800 text-[#334E7B] dark:text-slate-300 border-[#CBD8E6] dark:border-slate-700'
+                      }`}
+                    >
+                      {item.label}
+                    </button>
+                  ))}
+                </div>
               </div>
 
-              {/* Checklist Editor in Settings */}
-              <div className="pt-4 border-t border-[#E2E8F0] dark:border-slate-800 space-y-3">
-                <h3 className="text-sm font-bold text-[#0E2954] dark:text-white">
-                  Редактор чек-листа готовности к урокам
-                </h3>
-                <div className="space-y-2">
-                  {(settings.checklistItems || []).map((item) => (
-                    <div
+              <div>
+                <label className="block text-[11px] font-bold text-[#475569] dark:text-slate-300 mb-1">
+                  Плотность
+                </label>
+                <div className="grid grid-cols-3 gap-1">
+                  {(
+                    [
+                      { id: 'compact', label: 'Комп.' },
+                      { id: 'normal', label: 'Норма' },
+                      { id: 'spacious', label: 'Шир.' },
+                    ] as { id: TableDensity; label: string }[]
+                  ).map((item) => (
+                    <button
                       key={item.id}
-                      className="flex items-center justify-between gap-2 px-3 py-2 rounded-xl bg-[#F8FBFE] dark:bg-slate-800 border border-[#DCE8F5] dark:border-slate-700"
+                      type="button"
+                      onClick={() => applySetting({ tableDensity: item.id })}
+                      className={`py-1.5 px-1 text-[11px] font-bold rounded-lg border cursor-pointer truncate ${
+                        settings.tableDensity === item.id
+                          ? 'bg-[#1D4ED8] dark:bg-[#FFD43B] text-white dark:text-[#0E2954] border-[#1D4ED8] dark:border-[#FFD43B]'
+                          : 'bg-white dark:bg-slate-800 text-[#334E7B] dark:text-slate-300 border-[#CBD8E6] dark:border-slate-700'
+                      }`}
                     >
-                      <span className="text-xs font-medium text-[#0E2954] dark:text-slate-200 truncate">
-                        {item.label}
-                      </span>
+                      {item.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <div>
+                <label className="block text-[11px] font-bold text-[#475569] dark:text-slate-300 mb-1">
+                  Шрифт
+                </label>
+                <div className="grid grid-cols-2 gap-1">
+                  {(
+                    [
+                      { id: 'normal', label: 'Обычн.' },
+                      { id: 'large', label: 'Крупн.' },
+                    ] as { id: FontScale; label: string }[]
+                  ).map((item) => (
+                    <button
+                      key={item.id}
+                      type="button"
+                      onClick={() => applySetting({ fontScale: item.id })}
+                      className={`py-1.5 px-1.5 text-[11px] font-bold rounded-lg border cursor-pointer truncate ${
+                        settings.fontScale === item.id
+                          ? 'bg-[#1D4ED8] dark:bg-[#FFD43B] text-white dark:text-[#0E2954] border-[#1D4ED8] dark:border-[#FFD43B]'
+                          : 'bg-white dark:bg-slate-800 text-[#334E7B] dark:text-slate-300 border-[#CBD8E6] dark:border-slate-700'
+                      }`}
+                    >
+                      {item.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            </div>
+
+            {/* Compact Subject Color Picker */}
+            <div className="p-3 rounded-2xl bg-[#F8FBFE] dark:bg-slate-800/60 border border-[#DCE8F5] dark:border-slate-700 flex flex-wrap items-center gap-2.5">
+              <span className="text-[11px] font-bold text-[#475569] dark:text-slate-300">
+                Цвет предмета:
+              </span>
+              <select
+                value={editingColorSubject}
+                onChange={(e) => setEditingColorSubject(e.target.value)}
+                className="px-2.5 py-1.5 text-xs font-bold text-[#0E2954] dark:text-white bg-white dark:bg-slate-900 border border-[#CBD8E6] dark:border-slate-700 rounded-lg cursor-pointer max-w-full"
+              >
+                {KNOWN_SUBJECTS.map((s) => (
+                  <option key={s} value={s}>
+                    {s}
+                  </option>
+                ))}
+              </select>
+              <div className="flex flex-wrap items-center gap-1.5">
+                {(Object.keys(SUBJECT_COLOR_PRESETS) as SubjectColorKey[]).map(
+                  (colorKey) => {
+                    const preset = SUBJECT_COLOR_PRESETS[colorKey];
+                    const current = getSubjectStyle(
+                      editingColorSubject,
+                      settings.subjectColors
+                    );
+                    const isActive = current.key === colorKey;
+                    return (
                       <button
+                        key={colorKey}
                         type="button"
+                        onClick={() =>
+                          applySetting({
+                            subjectColors: {
+                              ...settings.subjectColors,
+                              [editingColorSubject]: colorKey,
+                            },
+                          })
+                        }
+                        className={`w-6 h-6 rounded-full border-2 flex items-center justify-center cursor-pointer transition-transform ${
+                          isActive
+                            ? 'border-[#0E2954] dark:border-white scale-110'
+                            : 'border-transparent hover:scale-105'
+                        }`}
+                        style={{ backgroundColor: preset.accentHex }}
+                        title={preset.label}
+                        aria-label={preset.label}
+                      >
+                        {isActive && (
+                          <Check className="w-3.5 h-3.5 text-white drop-shadow-xs" />
+                        )}
+                      </button>
+                    );
+                  }
+                )}
+              </div>
+            </div>
+          </motion.div>
+        )}
+
+        {/* 2. CHAT SETTINGS SHELF (huge feature set, compact layout!) */}
+        {activeShelf === 'chat' && (
+          <motion.div
+            key="shelf-chat"
+            initial={shouldAnimate ? { opacity: 0, y: 4 } : false}
+            animate={{ opacity: 1, y: 0 }}
+            transition={{ duration: 0.14 }}
+            className="pt-3.5 space-y-3"
+          >
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h3 className="font-display font-black text-sm sm:text-base text-[#0E2954] dark:text-white flex items-center gap-1.5">
+                <MessageSquare className="w-4 h-4 text-[#1D4ED8] dark:text-sky-300" />
+                Настройки чата
+              </h3>
+              <div className="flex items-center gap-1.5">
+                {onNavigateTab && (
+                  <button
+                    type="button"
+                    onClick={() => onNavigateTab('chat')}
+                    className="inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-extrabold bg-[#FFE135] border border-[#0E2954] text-[#0E2954] rounded-lg cursor-pointer"
+                  >
+                    Открыть чат
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() =>
+                    applySetting({ chatSettings: DEFAULT_CHAT_SETTINGS })
+                  }
+                  className="inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-bold bg-white dark:bg-slate-800 border border-[#CBD8E6] dark:border-slate-700 text-[#475569] dark:text-slate-300 rounded-lg cursor-pointer"
+                >
+                  <RotateCcw className="w-3 h-3" />
+                  Сброс
+                </button>
+              </div>
+            </div>
+
+            {/* Compact Live Chat Preview */}
+            <div
+              className={`rounded-2xl border-2 border-[#0E2954]/20 dark:border-slate-700 p-2.5 overflow-hidden ${
+                CHAT_WALLPAPER_OPTIONS.find((w) => w.id === chatCfg.wallpaper)
+                  ?.previewCls || 'bg-[#F0F7FD]'
+              }`}
+            >
+              <div
+                className={
+                  chatCfg.density === 'compact'
+                    ? 'space-y-1'
+                    : chatCfg.density === 'spacious'
+                      ? 'space-y-2.5'
+                      : 'space-y-1.5'
+                }
+              >
+                {chatCfg.showDayDividers && (
+                  <div className="flex justify-center">
+                    <span className="px-2 py-0.5 rounded-full bg-white/85 dark:bg-slate-800/90 text-[9.5px] font-bold text-[#0E2954] dark:text-slate-200">
+                      Сегодня
+                    </span>
+                  </div>
+                )}
+                <div className="flex items-end gap-1.5">
+                  {chatCfg.showAvatars && (
+                    <span className="w-6 h-6 rounded-full bg-teal-600 text-white text-[9.5px] font-black flex items-center justify-center shrink-0">
+                      П
+                    </span>
+                  )}
+                  <div
+                    className={`px-2.5 py-1.5 border border-[#0E2954]/15 bg-[#FFFDF5] dark:bg-slate-800 text-[#0E2954] dark:text-slate-100 ${
+                      chatCfg.bubbleStyle === 'pill'
+                        ? 'rounded-2xl rounded-bl-sm'
+                        : chatCfg.bubbleStyle === 'compact'
+                          ? 'rounded-lg'
+                          : 'rounded-xl rounded-bl-sm'
+                    } ${chatCfg.bubbleWidth === 'wide' ? 'max-w-[92%]' : 'max-w-[80%]'}`}
+                  >
+                    {chatCfg.showSenderNames && (
+                      <div className="text-[10px] font-extrabold text-teal-700 dark:text-teal-300">
+                        Устаза Петимат
+                      </div>
+                    )}
+                    <div
+                      className={`leading-snug ${
+                        chatCfg.fontSize === 'sm'
+                          ? 'text-[11.5px]'
+                          : chatCfg.fontSize === 'lg'
+                            ? 'text-[14px]'
+                            : chatCfg.fontSize === 'xl'
+                              ? 'text-[15.5px]'
+                              : 'text-[12.5px]'
+                      }`}
+                    >
+                      Ассаляму алейкум! Повторите тему 😊
+                    </div>
+                    <div className="flex items-center justify-end gap-1 mt-0.5">
+                      {chatCfg.doubleTapHeart && (
+                        <span className="text-[10px] px-1 rounded-full bg-[#FFE135]/40">
+                          {chatCfg.defaultDoubleTapEmoji}
+                        </span>
+                      )}
+                      {chatCfg.showTimestamps && (
+                        <span className="text-[9.5px] font-mono-tabular text-slate-400">
+                          10:31
+                        </span>
+                      )}
+                    </div>
+                  </div>
+                </div>
+                <div className="flex justify-end">
+                  <div
+                    className={`px-2.5 py-1.5 border border-[#1D4ED8]/30 bg-gradient-to-b from-[#D5F0FD] to-[#DCF3FE] dark:from-[#173663] dark:to-[#13294B] text-[#0E2954] dark:text-slate-100 ${
+                      chatCfg.bubbleStyle === 'pill'
+                        ? 'rounded-2xl rounded-br-sm'
+                        : chatCfg.bubbleStyle === 'compact'
+                          ? 'rounded-lg'
+                          : 'rounded-xl rounded-br-sm'
+                    } ${chatCfg.bubbleWidth === 'wide' ? 'max-w-[92%]' : 'max-w-[80%]'}`}
+                  >
+                    <div
+                      className={`leading-snug ${
+                        chatCfg.fontSize === 'sm'
+                          ? 'text-[11.5px]'
+                          : chatCfg.fontSize === 'lg'
+                            ? 'text-[14px]'
+                            : chatCfg.fontSize === 'xl'
+                              ? 'text-[15.5px]'
+                              : 'text-[12.5px]'
+                      }`}
+                    >
+                      Ваалейкум ассалям! Готово ✅
+                    </div>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            {/* Compact Sub-Filter Chips */}
+            <div className="flex flex-wrap gap-1">
+              {(
+                [
+                  { id: 'all', label: 'Все' },
+                  { id: 'text', label: 'Текст' },
+                  { id: 'wallpaper', label: 'Обои' },
+                  { id: 'animations', label: 'Анимации' },
+                  { id: 'input', label: 'Ввод' },
+                  { id: 'unread', label: 'Звук' },
+                ] as Array<{ id: ChatSettingSection; label: string }>
+              ).map((sec) => (
+                <button
+                  key={sec.id}
+                  type="button"
+                  onClick={() => setChatSection(sec.id)}
+                  className={`px-2.5 py-1 rounded-full text-[11px] font-bold border cursor-pointer ${
+                    chatSection === sec.id
+                      ? 'bg-[#0E2954] dark:bg-[#FFD43B] text-white dark:text-[#0E2954] border-[#0E2954] dark:border-[#FFD43B]'
+                      : 'bg-white dark:bg-slate-800 text-[#475569] dark:text-slate-300 border-[#DCE8F5] dark:border-slate-700'
+                  }`}
+                >
+                  {sec.label}
+                </button>
+              ))}
+            </div>
+
+            {/* Text & Bubbles */}
+            {(chatSection === 'all' || chatSection === 'text') && (
+              <div className="p-3 rounded-2xl bg-[#F8FBFE] dark:bg-slate-800/60 border border-[#DCE8F5] dark:border-slate-700 space-y-2.5">
+                <div className="grid grid-cols-1 min-[420px]:grid-cols-2 lg:grid-cols-4 gap-2">
+                  <div>
+                    <label className="block text-[10.5px] font-bold text-[#475569] dark:text-slate-300 mb-1">
+                      Шрифт
+                    </label>
+                    <div className="grid grid-cols-4 gap-1">
+                      {(
+                        [
+                          { id: 'sm', label: 'S' },
+                          { id: 'md', label: 'M' },
+                          { id: 'lg', label: 'L' },
+                          { id: 'xl', label: 'XL' },
+                        ] as Array<{ id: ChatFontSize; label: string }>
+                      ).map((opt) => (
+                        <button
+                          key={opt.id}
+                          type="button"
+                          onClick={() => applyChatSetting({ fontSize: opt.id })}
+                          className={`py-1 rounded-lg text-[11px] font-extrabold border cursor-pointer ${
+                            chatCfg.fontSize === opt.id
+                              ? 'bg-[#FFE135] text-[#0E2954] border-[#0E2954]'
+                              : 'bg-white dark:bg-slate-900 text-[#475569] dark:text-slate-300 border-[#CBD8E6] dark:border-slate-700'
+                          }`}
+                        >
+                          {opt.label}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                  <div>
+                    <label className="block text-[10.5px] font-bold text-[#475569] dark:text-slate-300 mb-1">
+                      Пузырьки
+                    </label>
+                    <div className="grid grid-cols-3 gap-1">
+                      {(
+                        [
+                          { id: 'rounded', label: 'Мягк.' },
+                          { id: 'compact', label: 'Строг.' },
+                          { id: 'pill', label: 'Капс.' },
+                        ] as Array<{ id: ChatBubbleStyle; label: string }>
+                      ).map((opt) => (
+                        <button
+                          key={opt.id}
+                          type="button"
+                          onClick={() =>
+                            applyChatSetting({ bubbleStyle: opt.id })
+                          }
+                          className={`py-1 rounded-lg text-[10.5px] font-bold border cursor-pointer truncate ${
+                            chatCfg.bubbleStyle === opt.id
+                              ? 'bg-[#1D4ED8] text-white border-[#1D4ED8]'
+                              : 'bg-white dark:bg-slate-900 text-[#475569] dark:text-slate-300 border-[#CBD8E6] dark:border-slate-700'
+                          }`}
+                        >
+                          {opt.label}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                  <div>
+                    <label className="block text-[10.5px] font-bold text-[#475569] dark:text-slate-300 mb-1">
+                      Отступы
+                    </label>
+                    <div className="grid grid-cols-3 gap-1">
+                      {(
+                        [
+                          { id: 'compact', label: 'Тесно' },
+                          { id: 'comfortable', label: 'Норма' },
+                          { id: 'spacious', label: 'Широко' },
+                        ] as Array<{ id: ChatDensity; label: string }>
+                      ).map((opt) => (
+                        <button
+                          key={opt.id}
+                          type="button"
+                          onClick={() => applyChatSetting({ density: opt.id })}
+                          className={`py-1 rounded-lg text-[10.5px] font-bold border cursor-pointer truncate ${
+                            chatCfg.density === opt.id
+                              ? 'bg-[#1D4ED8] text-white border-[#1D4ED8]'
+                              : 'bg-white dark:bg-slate-900 text-[#475569] dark:text-slate-300 border-[#CBD8E6] dark:border-slate-700'
+                          }`}
+                        >
+                          {opt.label}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                  <div>
+                    <label className="block text-[10.5px] font-bold text-[#475569] dark:text-slate-300 mb-1">
+                      Ширина
+                    </label>
+                    <div className="grid grid-cols-2 gap-1">
+                      {(
+                        [
+                          { id: 'normal', label: 'Обычно' },
+                          { id: 'wide', label: 'Широко' },
+                        ] as Array<{ id: ChatBubbleWidth; label: string }>
+                      ).map((opt) => (
+                        <button
+                          key={opt.id}
+                          type="button"
+                          onClick={() =>
+                            applyChatSetting({ bubbleWidth: opt.id })
+                          }
+                          className={`py-1 rounded-lg text-[11px] font-bold border cursor-pointer ${
+                            chatCfg.bubbleWidth === opt.id
+                              ? 'bg-[#FFE135] text-[#0E2954] border-[#0E2954]'
+                              : 'bg-white dark:bg-slate-900 text-[#475569] dark:text-slate-300 border-[#CBD8E6] dark:border-slate-700'
+                          }`}
+                        >
+                          {opt.label}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                </div>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
+                  {renderSwitchRow('showAvatars', 'Аватары собеседников', chatCfg.showAvatars, () =>
+                    applyChatSetting({ showAvatars: !chatCfg.showAvatars })
+                  )}
+                  {renderSwitchRow('showTimestamps', 'Время сообщений', chatCfg.showTimestamps, () =>
+                    applyChatSetting({ showTimestamps: !chatCfg.showTimestamps })
+                  )}
+                  {renderSwitchRow('showSenderNames', 'Имена отправителей', chatCfg.showSenderNames, () =>
+                    applyChatSetting({ showSenderNames: !chatCfg.showSenderNames })
+                  )}
+                  {renderSwitchRow('showDayDividers', 'Разделители дат', chatCfg.showDayDividers, () =>
+                    applyChatSetting({ showDayDividers: !chatCfg.showDayDividers })
+                  )}
+                </div>
+              </div>
+            )}
+
+            {/* Wallpaper */}
+            {(chatSection === 'all' || chatSection === 'wallpaper') && (
+              <div className="p-3 rounded-2xl bg-[#F8FBFE] dark:bg-slate-800/60 border border-[#DCE8F5] dark:border-slate-700 space-y-2.5">
+                <div className="grid grid-cols-4 gap-1.5">
+                  {CHAT_WALLPAPER_OPTIONS.map((wp) => {
+                    const active = chatCfg.wallpaper === wp.id;
+                    return (
+                      <button
+                        key={wp.id}
+                        type="button"
+                        onClick={() => applyChatSetting({ wallpaper: wp.id })}
+                        className={`p-1.5 rounded-xl border-2 cursor-pointer transition-all bg-white dark:bg-slate-900 min-w-0 ${
+                          active
+                            ? 'border-[#1D4ED8] dark:border-[#FFD43B]'
+                            : 'border-[#DCE8F5] dark:border-slate-700'
+                        }`}
+                      >
+                        <div
+                          className={`h-7 rounded-lg border border-black/10 ${wp.previewCls} flex items-center justify-end p-1`}
+                        >
+                          {active && (
+                            <span className="w-4 h-4 rounded-full bg-[#2BB656] text-white flex items-center justify-center">
+                              <Check className="w-2.5 h-2.5" />
+                            </span>
+                          )}
+                        </div>
+                        <div className="mt-1 text-[10px] font-extrabold text-[#0E2954] dark:text-white text-center truncate">
+                          {wp.name}
+                        </div>
+                      </button>
+                    );
+                  })}
+                </div>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
+                  {renderSwitchRow(
+                    'showOrbsAndSparkles',
+                    'Блики и звёздочки фона',
+                    chatCfg.showOrbsAndSparkles,
+                    () =>
+                      applyChatSetting({
+                        showOrbsAndSparkles: !chatCfg.showOrbsAndSparkles,
+                      })
+                  )}
+                  {renderSwitchRow(
+                    'showWatermark',
+                    'Логотип на фоне чата',
+                    chatCfg.showWatermark,
+                    () =>
+                      applyChatSetting({ showWatermark: !chatCfg.showWatermark })
+                  )}
+                </div>
+              </div>
+            )}
+
+            {/* Animations & Reactions */}
+            {(chatSection === 'all' || chatSection === 'animations') && (
+              <div className="p-3 rounded-2xl bg-[#F8FBFE] dark:bg-slate-800/60 border border-[#DCE8F5] dark:border-slate-700 space-y-2.5">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                  <div>
+                    <label className="block text-[10.5px] font-bold text-[#475569] dark:text-slate-300 mb-1">
+                      Уровень анимаций
+                    </label>
+                    <div className="grid grid-cols-3 gap-1">
+                      {(
+                        [
+                          { id: 'max', label: 'Макс' },
+                          { id: 'smooth', label: 'Плавные' },
+                          { id: 'off', label: 'Выкл' },
+                        ] as Array<{ id: ChatAnimationLevel; label: string }>
+                      ).map((opt) => (
+                        <button
+                          key={opt.id}
+                          type="button"
+                          onClick={() =>
+                            applyChatSetting({ animationLevel: opt.id })
+                          }
+                          className={`py-1.5 rounded-lg text-[11px] font-bold border cursor-pointer ${
+                            chatCfg.animationLevel === opt.id
+                              ? 'bg-[#FFE135] text-[#0E2954] border-[#0E2954]'
+                              : 'bg-white dark:bg-slate-900 text-[#475569] dark:text-slate-300 border-[#CBD8E6] dark:border-slate-700'
+                          }`}
+                        >
+                          {opt.label}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                  <div>
+                    <label className="block text-[10.5px] font-bold text-[#475569] dark:text-slate-300 mb-1">
+                      Реакция по двойному тапу
+                    </label>
+                    <div className="grid grid-cols-6 gap-1">
+                      {(['❤️', '👍', '🔥', '⭐', '😊', '🤲'] as ChatDoubleTapEmoji[]).map(
+                        (em) => (
+                          <button
+                            key={em}
+                            type="button"
+                            onClick={() =>
+                              applyChatSetting({ defaultDoubleTapEmoji: em })
+                            }
+                            className={`py-1 rounded-lg text-base border cursor-pointer ${
+                              chatCfg.defaultDoubleTapEmoji === em
+                                ? 'bg-[#FFE135] border-[#0E2954]'
+                                : 'bg-white dark:bg-slate-900 border-[#CBD8E6] dark:border-slate-700'
+                            }`}
+                          >
+                            {em}
+                          </button>
+                        )
+                      )}
+                    </div>
+                  </div>
+                </div>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
+                  {renderSwitchRow('sendBurst', 'Конфетти при отправке', chatCfg.sendBurst, () =>
+                    applyChatSetting({ sendBurst: !chatCfg.sendBurst })
+                  )}
+                  {renderSwitchRow(
+                    'doubleTapHeart',
+                    'Реакция двойным тапом',
+                    chatCfg.doubleTapHeart,
+                    () =>
+                      applyChatSetting({
+                        doubleTapHeart: !chatCfg.doubleTapHeart,
+                      })
+                  )}
+                </div>
+              </div>
+            )}
+
+            {/* Input & Buttons */}
+            {(chatSection === 'all' || chatSection === 'input') && (
+              <div className="p-3 rounded-2xl bg-[#F8FBFE] dark:bg-slate-800/60 border border-[#DCE8F5] dark:border-slate-700 space-y-2.5">
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="text-[10.5px] font-bold text-[#475569] dark:text-slate-300">
+                    Высота ввода:
+                  </span>
+                  <div className="grid grid-cols-3 gap-1 flex-1 max-w-[260px]">
+                    {(
+                      [
+                        { id: 'compact', label: 'Комп.' },
+                        { id: 'normal', label: 'Обычно' },
+                        { id: 'tall', label: 'Высоко' },
+                      ] as Array<{ id: ChatComposerHeight; label: string }>
+                    ).map((opt) => (
+                      <button
+                        key={opt.id}
+                        type="button"
+                        onClick={() =>
+                          applyChatSetting({ composerHeight: opt.id })
+                        }
+                        className={`py-1 rounded-lg text-[11px] font-bold border cursor-pointer ${
+                          chatCfg.composerHeight === opt.id
+                            ? 'bg-[#1D4ED8] text-white border-[#1D4ED8]'
+                            : 'bg-white dark:bg-slate-900 text-[#475569] dark:text-slate-300 border-[#CBD8E6] dark:border-slate-700'
+                        }`}
+                      >
+                        {opt.label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-1.5">
+                  {renderSwitchRow('enterToSend', 'Enter отправляет', chatCfg.enterToSend, () =>
+                    applyChatSetting({ enterToSend: !chatCfg.enterToSend })
+                  )}
+                  {renderSwitchRow(
+                    'showPaperclipButton',
+                    'Кнопка скрепки',
+                    chatCfg.showPaperclipButton,
+                    () =>
+                      applyChatSetting({
+                        showPaperclipButton: !chatCfg.showPaperclipButton,
+                      })
+                  )}
+                  {renderSwitchRow(
+                    'showEmojiButton',
+                    'Кнопка эмодзи',
+                    chatCfg.showEmojiButton,
+                    () =>
+                      applyChatSetting({
+                        showEmojiButton: !chatCfg.showEmojiButton,
+                      })
+                  )}
+                </div>
+              </div>
+            )}
+
+            {/* Unread & Sound */}
+            {(chatSection === 'all' || chatSection === 'unread') && (
+              <div className="p-3 rounded-2xl bg-[#F8FBFE] dark:bg-slate-800/60 border border-[#DCE8F5] dark:border-slate-700">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
+                  {renderSwitchRow(
+                    'showUnreadBadges',
+                    'Значки непрочитанных',
+                    chatCfg.showUnreadBadges,
+                    () =>
+                      applyChatSetting({
+                        showUnreadBadges: !chatCfg.showUnreadBadges,
+                      })
+                  )}
+                  {renderSwitchRow(
+                    'showUnreadDivider',
+                    'Полоса «Новые сообщения»',
+                    chatCfg.showUnreadDivider,
+                    () =>
+                      applyChatSetting({
+                        showUnreadDivider: !chatCfg.showUnreadDivider,
+                      })
+                  )}
+                  {renderSwitchRow(
+                    'autoScrollOnSend',
+                    'Автопрокрутка вниз',
+                    chatCfg.autoScrollOnSend,
+                    () =>
+                      applyChatSetting({
+                        autoScrollOnSend: !chatCfg.autoScrollOnSend,
+                      })
+                  )}
+                  {renderSwitchRow(
+                    'soundOnReceive',
+                    'Звук новых сообщений',
+                    chatCfg.soundOnReceive,
+                    () =>
+                      applyChatSetting({
+                        soundOnReceive: !chatCfg.soundOnReceive,
+                      })
+                  )}
+                  {renderSwitchRow(
+                    'compactChatList',
+                    'Компактный список чатов',
+                    chatCfg.compactChatList,
+                    () =>
+                      applyChatSetting({
+                        compactChatList: !chatCfg.compactChatList,
+                      })
+                  )}
+                </div>
+              </div>
+            )}
+          </motion.div>
+        )}
+
+        {/* 3. SCHOOL & SOUND SHELF (compact!) */}
+        {activeShelf === 'school' && (
+          <motion.div
+            key="shelf-school"
+            initial={shouldAnimate ? { opacity: 0, y: 4 } : false}
+            animate={{ opacity: 1, y: 0 }}
+            transition={{ duration: 0.14 }}
+            className="pt-3.5 space-y-3"
+          >
+            <div className="px-3 py-2 rounded-xl bg-[#FFFDF5] dark:bg-slate-800/80 border border-[#FFD43B] flex items-center gap-2 text-xs text-[#0E2954] dark:text-slate-200">
+              <Lock className="w-3.5 h-3.5 text-[#D97706] shrink-0" />
+              <span>
+                Фиксированный класс: <strong>{settings.className}</strong>
+              </span>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+              <div className="p-3 rounded-2xl bg-[#F8FBFE] dark:bg-slate-800/70 border border-[#DCE8F5] dark:border-slate-700">
+                <label className="block text-[11px] font-bold text-[#0E2954] dark:text-white mb-1.5">
+                  Анимации
+                </label>
+                <div className="grid grid-cols-3 gap-1">
+                  {(
+                    [
+                      { id: 'playful', label: 'Яркие' },
+                      { id: 'subtle', label: 'Плавные' },
+                      { id: 'off', label: 'Выкл' },
+                    ] as { id: AnimationIntensity; label: string }[]
+                  ).map((opt) => (
+                    <button
+                      key={opt.id}
+                      type="button"
+                      onClick={() =>
+                        applySetting({
+                          animationIntensity: opt.id,
+                          enableAnimations: opt.id !== 'off',
+                        })
+                      }
+                      className={`py-1.5 text-[11px] font-bold rounded-lg border cursor-pointer ${
+                        (settings.enableAnimations
+                          ? settings.animationIntensity
+                          : 'off') === opt.id
+                          ? 'bg-[#FFE135] text-[#0E2954] border-[#0E2954]/30'
+                          : 'bg-white dark:bg-slate-900 text-[#475569] dark:text-slate-300 border-[#CBD8E6] dark:border-slate-700'
+                      }`}
+                    >
+                      {opt.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <div className="p-3 rounded-2xl bg-[#F8FBFE] dark:bg-slate-800/70 border border-[#DCE8F5] dark:border-slate-700">
+                <label className="block text-[11px] font-bold text-[#0E2954] dark:text-white mb-1.5">
+                  Таймер учёбы
+                </label>
+                <div className="grid grid-cols-5 gap-1">
+                  {[15, 20, 25, 30, 40].map((mins) => (
+                    <button
+                      key={mins}
+                      type="button"
+                      onClick={() => applySetting({ pomodoroWorkMins: mins })}
+                      className={`py-1.5 text-[11px] font-mono-tabular font-bold rounded-lg border cursor-pointer ${
+                        settings.pomodoroWorkMins === mins
+                          ? 'bg-[#1D4ED8] dark:bg-[#FFD43B] text-white dark:text-[#0E2954] border-[#1D4ED8]'
+                          : 'bg-white dark:bg-slate-900 text-[#475569] dark:text-slate-300 border-[#CBD8E6] dark:border-slate-700'
+                      }`}
+                    >
+                      {mins}м
+                    </button>
+                  ))}
+                </div>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+              <div>
+                <label className="block text-[11px] font-bold text-[#475569] dark:text-slate-300 mb-1">
+                  Название школы
+                </label>
+                <input
+                  type="text"
+                  value={settings.schoolName}
+                  onChange={(e) => applySetting({ schoolName: e.target.value })}
+                  className="w-full px-3 py-1.5 text-xs font-medium text-[#0E2954] dark:text-white bg-[#FFFDF8] dark:bg-slate-800 border border-[#CBD8E6] dark:border-slate-700 rounded-xl focus:outline-none focus:border-[#1D4ED8]"
+                />
+              </div>
+              <div>
+                <label className="block text-[11px] font-bold text-[#475569] dark:text-slate-300 mb-1">
+                  Перевод дуа
+                </label>
+                <input
+                  type="text"
+                  value={settings.duaTranslation}
+                  onChange={(e) =>
+                    applySetting({ duaTranslation: e.target.value })
+                  }
+                  className="w-full px-3 py-1.5 text-xs font-medium text-[#0E2954] dark:text-white bg-[#FFFDF8] dark:bg-slate-800 border border-[#CBD8E6] dark:border-slate-700 rounded-xl focus:outline-none focus:border-[#1D4ED8]"
+                />
+              </div>
+            </div>
+
+            <div>
+              <label className="block text-[11px] font-bold text-[#475569] dark:text-slate-300 mb-1">
+                Девиз ученика
+              </label>
+              <input
+                type="text"
+                value={settings.studentQuote}
+                onChange={(e) => applySetting({ studentQuote: e.target.value })}
+                placeholder="Ваш девиз..."
+                className="w-full px-3 py-1.5 text-xs font-medium text-[#0E2954] dark:text-white bg-[#FFFDF8] dark:bg-slate-800 border border-[#CBD8E6] dark:border-slate-700 rounded-xl focus:outline-none focus:border-[#1D4ED8]"
+              />
+              <div className="mt-1.5 flex flex-wrap gap-1">
+                {STUDENT_QUOTES_PRESETS.map((q) => (
+                  <button
+                    key={q}
+                    type="button"
+                    onClick={() => applySetting({ studentQuote: q })}
+                    className="px-2 py-0.5 text-[10.5px] font-semibold bg-[#F8FBFE] dark:bg-slate-800 border border-[#CBD8E6] dark:border-slate-700 rounded-full text-[#475569] dark:text-slate-300 hover:bg-[#FFE135] hover:text-[#0E2954] cursor-pointer"
+                  >
+                    {q}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
+              {renderSwitchRow(
+                'showDecorations',
+                'Иллюстрации на фоне',
+                settings.showDecorations,
+                () =>
+                  applySetting({ showDecorations: !settings.showDecorations })
+              )}
+              {renderSwitchRow(
+                'showReadinessChecklist',
+                'Чек-лист готовности к урокам',
+                settings.showReadinessChecklist,
+                () =>
+                  applySetting({
+                    showReadinessChecklist: !settings.showReadinessChecklist,
+                  })
+              )}
+              {renderSwitchRow(
+                'enableSound',
+                'Звук окончания таймера',
+                settings.enableSound,
+                () => applySetting({ enableSound: !settings.enableSound })
+              )}
+              {renderSwitchRow(
+                'showLiveClock',
+                'Живой статус онлайн-урока',
+                settings.showLiveClock,
+                () => applySetting({ showLiveClock: !settings.showLiveClock })
+              )}
+              {renderSwitchRow(
+                'showDuaBanner',
+                'Рамка дуа внизу расписания',
+                settings.showDuaBanner,
+                () => applySetting({ showDuaBanner: !settings.showDuaBanner })
+              )}
+            </div>
+
+            {/* Compact Checklist Editor */}
+            <div className="pt-2.5 border-t border-[#E2E8F0] dark:border-slate-800 space-y-2">
+              <div className="text-xs font-bold text-[#0E2954] dark:text-white">
+                Пункты чек-листа
+              </div>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
+                {(settings.checklistItems || []).map((item) => (
+                  <div
+                    key={item.id}
+                    className="flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-xl bg-[#F8FBFE] dark:bg-slate-800 border border-[#DCE8F5] dark:border-slate-700 min-w-0"
+                  >
+                    <span className="text-[11.5px] font-medium text-[#0E2954] dark:text-slate-200 truncate">
+                      {item.label}
+                    </span>
+                    <button
+                      type="button"
                       onClick={() =>
                         applySetting({
                           checklistItems: settings.checklistItems.filter(
@@ -966,7 +1321,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                           ),
                         })
                       }
-                      className="p-1 text-[#94A3B8] hover:text-[#EF4444] cursor-pointer"
+                      className="p-0.5 text-[#94A3B8] hover:text-[#EF4444] cursor-pointer shrink-0"
                       aria-label="Удалить пункт"
                     >
                       <Trash2 className="w-3.5 h-3.5" />
@@ -974,13 +1329,13 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                   </div>
                 ))}
               </div>
-              <div className="flex gap-2">
+              <div className="flex gap-1.5">
                 <input
                   type="text"
                   value={newChecklistLabel}
                   onChange={(e) => setNewChecklistLabel(e.target.value)}
-                  placeholder="Новый пункт чек-листа..."
-                  className="flex-1 px-3 py-2 text-xs text-[#0E2954] dark:text-white bg-white dark:bg-slate-900 border border-[#CBD8E6] dark:border-slate-700 rounded-xl focus:outline-none focus:border-[#1D4ED8]"
+                  placeholder="Новый пункт..."
+                  className="flex-1 min-w-0 px-3 py-1.5 text-xs text-[#0E2954] dark:text-white bg-white dark:bg-slate-900 border border-[#CBD8E6] dark:border-slate-700 rounded-xl focus:outline-none focus:border-[#1D4ED8]"
                 />
                 <button
                   type="button"
@@ -999,7 +1354,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                     });
                     setNewChecklistLabel('');
                   }}
-                  className="inline-flex items-center gap-1 px-3 py-2 text-xs font-bold bg-[#FFE135] border border-[#0E2954]/30 text-[#0E2954] rounded-xl disabled:opacity-45 cursor-pointer"
+                  className="inline-flex items-center gap-1 px-3 py-1.5 text-xs font-bold bg-[#FFE135] border border-[#0E2954]/30 text-[#0E2954] rounded-xl disabled:opacity-45 cursor-pointer shrink-0"
                 >
                   <Plus className="w-3.5 h-3.5" />
                   Добавить
@@ -1009,573 +1364,307 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           </motion.div>
         )}
 
+        {/* 4. LINKS SHELF (compact!) */}
         {activeShelf === 'links' && (
-            <motion.div
-              key="shelf-links"
-              initial={shouldAnimate ? { opacity: 0, y: 6 } : false}
-              animate={{ opacity: 1, y: 0 }}
-              transition={{ duration: 0.16 }}
-              className="pt-6 space-y-5"
-            >
-              {/* Contextual Interactive Hint for Links Shelf */}
-              <div className="rounded-2xl bg-[#F8FBFE] dark:bg-slate-800/60 border border-[#DCE8F5] dark:border-slate-700 overflow-hidden">
+          <motion.div
+            key="shelf-links"
+            initial={shouldAnimate ? { opacity: 0, y: 4 } : false}
+            animate={{ opacity: 1, y: 0 }}
+            transition={{ duration: 0.14 }}
+            className="pt-3.5 space-y-3"
+          >
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h3 className="font-display font-extrabold text-sm sm:text-base text-[#0E2954] dark:text-white">
+                Ссылки на уроки
+              </h3>
+              {onSaveLinksAsDefault && (
                 <button
                   type="button"
-                  onClick={() =>
-                    setOpenShelfHint((prev) =>
-                      prev === 'links' ? null : 'links'
-                    )
-                  }
-                  className="w-full px-4 py-2.5 flex items-center justify-between gap-2 text-left text-xs font-bold text-[#1D4ED8] dark:text-sky-300 cursor-pointer hover:bg-[#E5F6FE]/50 dark:hover:bg-slate-800"
+                  onClick={() => {
+                    onSaveLinksAsDefault();
+                    setLinksSavedNotice(true);
+                    window.setTimeout(() => setLinksSavedNotice(false), 2000);
+                  }}
+                  className="inline-flex items-center gap-1 px-2.5 py-1.5 text-[11px] font-extrabold bg-[#FFE135] border border-[#0E2954] text-[#0E2954] rounded-lg cursor-pointer"
                 >
-                  <span className="inline-flex items-center gap-2">
-                    <HelpCircle className="w-4 h-4 shrink-0" />
-                    Подсказка: как прикрепить ссылку Zoom / Meet ко всем урокам
-                  </span>
-                  {openShelfHint === 'links' ? (
-                    <ChevronUp className="w-4 h-4 shrink-0" />
+                  {linksSavedNotice ? (
+                    <>
+                      <Check className="w-3 h-3 text-[#166534]" />
+                      Сохранено!
+                    </>
                   ) : (
-                    <ChevronDown className="w-4 h-4 shrink-0" />
+                    <>
+                      <Bookmark className="w-3 h-3" />
+                      По умолчанию
+                    </>
                   )}
                 </button>
-                <AnimatePresence>
-                  {openShelfHint === 'links' && (
-                    <motion.div
-                      initial={shouldAnimate ? { opacity: 0, height: 0 } : false}
-                      animate={{ opacity: 1, height: 'auto' }}
-                      exit={shouldAnimate ? { opacity: 0, height: 0 } : undefined}
-                      className="overflow-hidden"
-                    >
-                      <div className="px-4 pb-3.5 pt-1 text-xs text-[#334E7B] dark:text-slate-300 space-y-1.5 border-t border-[#DCE8F5] dark:border-slate-700">
-                        <p>
-                          1. Если все уроки проходят по одной ссылке — вставьте её в поле «Общая ссылка класса 5М по умолчанию» и нажмите «Применить ко всем предметам».
-                        </p>
-                        <p>
-                          2. Если у каждого учителя своя ссылка — вставьте нужную ссылку под конкретным предметом.
-                        </p>
-                        <p>
-                          3. Нажмите жёлтую кнопку «Сделать мои ссылки по умолчанию», чтобы эти ссылки сохранились даже при сбросе оформления.
-                        </p>
-                      </div>
-                    </motion.div>
-                  )}
-                </AnimatePresence>
-              </div>
+              )}
+            </div>
 
-              <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
-                <div>
-                  <h3 className="font-display font-extrabold text-lg text-[#0E2954] dark:text-white">
-                    Ссылки на онлайн-уроки и закладки 5М
-                  </h3>
-                  <p className="mt-1 text-xs text-[#475569] dark:text-slate-400">
-                    Все указанные ссылки сохраняются автоматически и используются по умолчанию в расписании.
-                  </p>
-                </div>
-
-                {onSaveLinksAsDefault && (
-                  <motion.button
-                    type="button"
-                    whileHover={shouldAnimate ? { scale: 1.03 } : undefined}
-                    whileTap={shouldAnimate ? { scale: 0.96 } : undefined}
-                    onClick={() => {
-                      onSaveLinksAsDefault();
-                      setLinksSavedNotice(true);
-                      window.setTimeout(() => setLinksSavedNotice(false), 2400);
-                    }}
-                    className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-extrabold bg-[#FFE135] border-2 border-[#0E2954] text-[#0E2954] rounded-xl hover:brightness-95 cursor-pointer whitespace-nowrap shrink-0"
-                  >
-                    {linksSavedNotice ? (
-                      <>
-                        <Check className="w-3.5 h-3.5 text-[#166534]" />
-                        Сохранено по умолчанию!
-                      </>
-                    ) : (
-                      <>
-                        <Bookmark className="w-3.5 h-3.5" />
-                        Сделать мои ссылки по умолчанию
-                      </>
-                    )}
-                  </motion.button>
-                )}
-              </div>
-
-              <div className="p-4 rounded-2xl bg-[#F8FBFE] dark:bg-slate-800/70 border border-[#DCE8F5] dark:border-slate-700 space-y-2.5">
-                <label className="block text-xs font-bold text-[#0E2954] dark:text-slate-200">
-                  Общая ссылка класса 5М по умолчанию
-                </label>
-                <div className="flex flex-col sm:flex-row gap-2">
-                  <input
-                    type="url"
-                    value={settings.defaultMeetingUrl}
-                    onChange={(e) =>
-                      applySetting({ defaultMeetingUrl: e.target.value })
-                    }
-                    placeholder="https://meet.google.com/... или https://zoom.us/j/..."
-                    className="flex-1 px-3.5 py-2.5 text-sm text-[#0E2954] dark:text-white bg-white dark:bg-slate-900 border border-[#CBD8E6] dark:border-slate-700 rounded-xl focus:outline-none focus:border-[#1D4ED8]"
-                  />
-                  {settings.defaultMeetingUrl.trim() && (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        const updated: Record<string, string> = {
-                          ...settings.subjectLinks,
-                        };
-                        for (const s of KNOWN_SUBJECTS) {
-                          if (!updated[s]?.trim()) {
-                            updated[s] = settings.defaultMeetingUrl.trim();
-                          }
-                        }
-                        applySetting({ subjectLinks: updated });
-                        if (onSaveLinksAsDefault) onSaveLinksAsDefault();
-                        setLinksSavedNotice(true);
-                        window.setTimeout(() => setLinksSavedNotice(false), 2400);
-                      }}
-                      className="px-3.5 py-2 text-xs font-bold bg-[#1D4ED8] text-white rounded-xl hover:opacity-90 cursor-pointer whitespace-nowrap"
-                    >
-                      Применить ко всем предметам
-                    </button>
-                  )}
-                </div>
-              </div>
-
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">
-                {KNOWN_SUBJECTS.map((subj) => {
-                  const st = getSubjectStyle(subj, settings.subjectColors);
-                  return (
-                    <div
-                      key={subj}
-                      className="p-3 rounded-2xl bg-[#F8FBFE] dark:bg-slate-800/70 border border-[#DCE8F5] dark:border-slate-700"
-                    >
-                      <label className="flex items-center gap-2 text-xs font-bold text-[#0E2954] dark:text-slate-200 mb-1.5">
-                        <span
-                          className="w-2.5 h-2.5 rounded-full shrink-0"
-                          style={{ backgroundColor: st.accentHex }}
-                        />
-                        {subj}
-                      </label>
-                      <input
-                        type="url"
-                        value={settings.subjectLinks[subj] || ''}
-                        onChange={(e) =>
-                          applySetting({
-                            subjectLinks: {
-                              ...settings.subjectLinks,
-                              [subj]: e.target.value,
-                            },
-                          })
-                        }
-                        placeholder={
-                          settings.defaultMeetingUrl
-                            ? `По умолчанию: ${settings.defaultMeetingUrl}`
-                            : 'https://...'
-                        }
-                        className="w-full px-3 py-2 text-xs text-[#0E2954] dark:text-white bg-white dark:bg-slate-900 border border-[#CBD8E6] dark:border-slate-700 rounded-xl focus:outline-none focus:border-[#1D4ED8]"
-                      />
-                    </div>
-                  );
-                })}
-              </div>
-
-              {/* Extra Custom Bookmarks */}
-              <div className="pt-4 border-t border-[#E2E8F0] dark:border-slate-800 space-y-3">
-                <h4 className="text-sm font-bold text-[#0E2954] dark:text-white">
-                  Мои дополнительные ссылки и ресурсы (учебники, чаты, портал)
-                </h4>
-                {(settings.customLinks || []).length > 0 && (
-                  <div className="space-y-2">
-                    {(settings.customLinks || []).map((lnk) => (
-                      <div
-                        key={lnk.id}
-                        className="flex items-center justify-between gap-2 px-3.5 py-2.5 rounded-xl bg-[#F8FBFE] dark:bg-slate-800 border border-[#DCE8F5] dark:border-slate-700"
-                      >
-                        <a
-                          href={sanitizeHttpUrl(lnk.url) || '#'}
-                          target="_blank"
-                          rel="noopener noreferrer"
-                          className="inline-flex items-center gap-2 text-xs font-bold text-[#1D4ED8] dark:text-sky-300 hover:underline min-w-0 truncate"
-                        >
-                          <ExternalLink className="w-3.5 h-3.5 shrink-0" />
-                          <span className="truncate">{lnk.title}</span>
-                          <span className="text-[#64748B] font-normal truncate hidden sm:inline">
-                            ({lnk.url})
-                          </span>
-                        </a>
-                        <button
-                          type="button"
-                          onClick={() =>
-                            applySetting({
-                              customLinks: (settings.customLinks || []).filter(
-                                (x) => x.id !== lnk.id
-                              ),
-                            })
-                          }
-                          className="p-1 text-[#94A3B8] hover:text-[#EF4444] cursor-pointer shrink-0"
-                          aria-label="Удалить ссылку"
-                        >
-                          <Trash2 className="w-3.5 h-3.5" />
-                        </button>
-                      </div>
-                    ))}
-                  </div>
-                )}
-
-                <div className="grid grid-cols-1 sm:grid-cols-12 gap-2">
-                  <input
-                    type="text"
-                    value={newCustomTitle}
-                    onChange={(e) => setNewCustomTitle(e.target.value)}
-                    placeholder="Название (например: Библиотека)"
-                    className="sm:col-span-4 px-3 py-2 text-xs text-[#0E2954] dark:text-white bg-white dark:bg-slate-900 border border-[#CBD8E6] dark:border-slate-700 rounded-xl focus:outline-none focus:border-[#1D4ED8]"
-                  />
-                  <input
-                    type="url"
-                    value={newCustomUrl}
-                    onChange={(e) => setNewCustomUrl(e.target.value)}
-                    placeholder="https://..."
-                    className="sm:col-span-6 px-3 py-2 text-xs text-[#0E2954] dark:text-white bg-white dark:bg-slate-900 border border-[#CBD8E6] dark:border-slate-700 rounded-xl focus:outline-none focus:border-[#1D4ED8]"
-                  />
+            <div className="p-3 rounded-2xl bg-[#F8FBFE] dark:bg-slate-800/70 border border-[#DCE8F5] dark:border-slate-700 space-y-2">
+              <label className="block text-[11px] font-bold text-[#0E2954] dark:text-slate-200">
+                Общая ссылка по умолчанию
+              </label>
+              <div className="flex flex-col sm:flex-row gap-1.5">
+                <input
+                  type="url"
+                  value={settings.defaultMeetingUrl}
+                  onChange={(e) =>
+                    applySetting({ defaultMeetingUrl: e.target.value })
+                  }
+                  placeholder="https://meet.google.com/... или Zoom"
+                  className="flex-1 min-w-0 px-3 py-1.5 text-xs text-[#0E2954] dark:text-white bg-white dark:bg-slate-900 border border-[#CBD8E6] dark:border-slate-700 rounded-xl focus:outline-none focus:border-[#1D4ED8]"
+                />
+                {settings.defaultMeetingUrl.trim() && (
                   <button
                     type="button"
-                    disabled={!newCustomTitle.trim() || !newCustomUrl.trim()}
                     onClick={() => {
-                      const rawUrl = newCustomUrl.trim();
-                      const formattedUrl = /^https?:\/\//i.test(rawUrl)
-                        ? rawUrl
-                        : `https://${rawUrl}`;
-                      const safeUrl = sanitizeHttpUrl(formattedUrl);
-                      if (!safeUrl) return;
-                      applySetting({
-                        customLinks: [
-                          ...(settings.customLinks || []),
-                          {
-                            id: `lnk-${Date.now()}`,
-                            title: newCustomTitle.trim(),
-                            url: safeUrl,
-                          },
-                        ],
-                      });
-                      setNewCustomTitle('');
-                      setNewCustomUrl('');
-                    }}
-                    className="sm:col-span-2 inline-flex items-center justify-center gap-1 px-3 py-2 text-xs font-bold bg-[#FFE135] border border-[#0E2954]/30 text-[#0E2954] rounded-xl disabled:opacity-45 cursor-pointer"
-                  >
-                    <Plus className="w-3.5 h-3.5" />
-                    Добавить
-                  </button>
-                </div>
-              </div>
-            </motion.div>
-          )}
-
-          {activeShelf === 'backup' && (
-            <motion.div
-              key="shelf-backup"
-              initial={shouldAnimate ? { opacity: 0, y: 6 } : false}
-              animate={{ opacity: 1, y: 0 }}
-              transition={{ duration: 0.16 }}
-              className="pt-6 space-y-6"
-            >
-              <PWAInstallSettingsCard />
-
-              {/* Interactive Built-In Help Center for Parents & Students */}
-              <div className="p-4 sm:p-5 rounded-2xl bg-gradient-to-br from-[#E5F6FE] via-[#FFFDF5] to-[#FEF9C3]/50 dark:from-slate-800 dark:via-slate-900 dark:to-slate-800 border-2 border-[#1D4ED8]/40 dark:border-slate-700 space-y-4">
-                <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
-                  <div>
-                    <h3 className="font-display font-black text-lg text-[#0E2954] dark:text-white flex items-center gap-2">
-                      <HelpCircle className="w-5 h-5 text-[#1D4ED8] dark:text-sky-300 shrink-0" />
-                      Интерактивный помощник: как всё устроено
-                    </h3>
-                    <p className="mt-0.5 text-xs text-[#475569] dark:text-slate-300">
-                      Выберите, кто пользуется приложением, и нажимайте на шаги ниже.
-                    </p>
-                  </div>
-
-                  {/* Role Toggle: Student vs Parent */}
-                  <div className="inline-flex items-center gap-1 p-1 bg-white/90 dark:bg-slate-800 border border-[#CBD8E6] dark:border-slate-700 rounded-xl self-start sm:self-auto max-w-full">
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setHelpAudience('student');
-                        setActiveHelpStepIdx(0);
-                      }}
-                      className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-bold rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
-                        helpAudience === 'student'
-                          ? 'bg-[#FFE135] text-[#0E2954] border border-[#0E2954]/25 shadow-2xs'
-                          : 'text-[#475569] dark:text-slate-300 hover:text-[#0E2954]'
-                      }`}
-                    >
-                      <GraduationCap className="w-3.5 h-3.5" />
-                      Для ученика
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setHelpAudience('parent');
-                        setActiveHelpStepIdx(0);
-                      }}
-                      className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-bold rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
-                        helpAudience === 'parent'
-                          ? 'bg-[#1D4ED8] text-white shadow-2xs'
-                          : 'text-[#475569] dark:text-slate-300 hover:text-[#0E2954]'
-                      }`}
-                    >
-                      <Users className="w-3.5 h-3.5" />
-                      Для родителей
-                    </button>
-                  </div>
-                </div>
-
-                {/* Interactive Step Selector */}
-                <div className="grid grid-cols-2 lg:grid-cols-4 gap-2">
-                  {currentHelpSteps.map((step, idx) => {
-                    const isActive = idx === activeHelpStepIdx;
-                    return (
-                      <button
-                        key={step.id}
-                        type="button"
-                        onClick={() => setActiveHelpStepIdx(idx)}
-                        className={`px-3 py-2.5 rounded-xl text-left text-xs font-bold border-2 transition-colors cursor-pointer ${
-                          isActive
-                            ? 'bg-white dark:bg-slate-900 border-[#1D4ED8] dark:border-[#FFD43B] text-[#0E2954] dark:text-white shadow-xs'
-                            : 'bg-white/65 dark:bg-slate-800/65 border-transparent text-[#475569] dark:text-slate-300 hover:bg-white dark:hover:bg-slate-800'
-                        }`}
-                      >
-                        <span className="block truncate">{step.shortTitle}</span>
-                      </button>
-                    );
-                  })}
-                </div>
-
-                {/* Active Interactive Step Detail Card */}
-                <div className="p-4 rounded-2xl bg-white dark:bg-slate-900 border border-[#CBD8E6] dark:border-slate-700 space-y-3">
-                  <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
-                    <h4 className="font-display font-extrabold text-sm sm:text-base text-[#0E2954] dark:text-white">
-                      {currentHelpStep.title}
-                    </h4>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        if (currentHelpStep.targetTab && onNavigateTab) {
-                          onNavigateTab(currentHelpStep.targetTab);
-                        } else if (currentHelpStep.targetShelf) {
-                          setActiveShelf(currentHelpStep.targetShelf);
+                      const updated: Record<string, string> = {
+                        ...settings.subjectLinks,
+                      };
+                      for (const s of KNOWN_SUBJECTS) {
+                        if (!updated[s]?.trim()) {
+                          updated[s] = settings.defaultMeetingUrl.trim();
                         }
-                      }}
-                      className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-extrabold bg-[#FFE135] border-2 border-[#0E2954] text-[#0E2954] rounded-xl hover:brightness-95 whitespace-nowrap shrink-0 cursor-pointer self-start sm:self-auto"
-                    >
-                      {currentHelpStep.targetTab === 'schedule' && (
-                        <CalendarDays className="w-3.5 h-3.5" />
-                      )}
-                      {currentHelpStep.targetTab === 'homework' && (
-                        <NotebookPen className="w-3.5 h-3.5" />
-                      )}
-                      {currentHelpStep.targetTab === 'gradebook' && (
-                        <BookOpen className="w-3.5 h-3.5" />
-                      )}
-                      {currentHelpStep.targetShelf === 'links' && (
-                        <Video className="w-3.5 h-3.5" />
-                      )}
-                      <span>{currentHelpStep.actionLabel}</span>
-                      <ArrowRight className="w-3.5 h-3.5" />
-                    </button>
-                  </div>
-
-                  <p className="text-xs sm:text-sm text-[#334E7B] dark:text-slate-300 leading-relaxed">
-                    {currentHelpStep.description}
-                  </p>
-
-                  <ul className="space-y-1.5 pt-1">
-                    {currentHelpStep.tips.map((tip) => (
-                      <li
-                        key={tip}
-                        className="flex items-start gap-2 text-xs text-[#475569] dark:text-slate-300"
-                      >
-                        <Check className="w-3.5 h-3.5 text-[#2BB656] shrink-0 mt-0.5" />
-                        <span>{tip}</span>
-                      </li>
-                    ))}
-                  </ul>
-                </div>
-
-                {/* Quick Visual Legend of Marks & Locks */}
-                <div className="p-3.5 rounded-xl bg-white/85 dark:bg-slate-800/80 border border-[#DCE8F5] dark:border-slate-700 space-y-2">
-                  <div className="text-xs font-extrabold text-[#0E2954] dark:text-white">
-                    Шпаргалка по значкам в журнале:
-                  </div>
-                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-xs">
-                    <div className="flex items-center gap-2 text-[#166534] dark:text-emerald-300 font-semibold">
-                      <span className="px-2 py-0.5 rounded-md bg-[#DCFCE7] text-[#166534] font-mono-tabular font-bold">
-                        5 / 4
-                      </span>
-                      <span>Хорошие оценки</span>
-                    </div>
-                    <div className="flex items-center gap-2 text-[#047857] dark:text-emerald-300 font-semibold">
-                      <span className="px-2 py-0.5 rounded-md bg-[#ECFDF5] text-[#047857] font-bold">
-                        ✅ / ❌
-                      </span>
-                      <span>ДЗ сдано / не сдано</span>
-                    </div>
-                    <div className="flex items-center gap-2 text-[#6B21A8] dark:text-purple-300 font-semibold">
-                      <span className="px-2 py-0.5 rounded-md bg-[#F3E8FF] text-[#6B21A8] font-bold">
-                        Н
-                      </span>
-                      <span>Пропуск урока</span>
-                    </div>
-                    <div className="flex items-center gap-2 text-[#475569] dark:text-slate-300 font-semibold">
-                      <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-[#F1F5F9] text-[#64748B] font-bold">
-                        <Lock className="w-3 h-3" />
-                      </span>
-                      <span>Четверть закрыта</span>
-                    </div>
-                  </div>
-                </div>
-
-                {/* Expandable FAQ Accordion */}
-                <div className="space-y-2 pt-1">
-                  <div className="text-xs font-extrabold text-[#0E2954] dark:text-white">
-                    Частые вопросы (нажмите, чтобы открыть ответ):
-                  </div>
-                  {HELP_FAQ.map((item) => {
-                    const isOpen = openFaqId === item.id;
-                    return (
-                      <div
-                        key={item.id}
-                        className="rounded-xl bg-white dark:bg-slate-900 border border-[#DCE8F5] dark:border-slate-700 overflow-hidden"
-                      >
-                        <button
-                          type="button"
-                          onClick={() =>
-                            setOpenFaqId((prev) =>
-                              prev === item.id ? null : item.id
-                            )
-                          }
-                          className="w-full px-3.5 py-2.5 flex items-center justify-between gap-2 text-left text-xs font-bold text-[#0E2954] dark:text-white cursor-pointer hover:bg-[#F8FBFE] dark:hover:bg-slate-800/70"
-                        >
-                          <span>{item.q}</span>
-                          {isOpen ? (
-                            <ChevronUp className="w-4 h-4 text-[#1D4ED8] shrink-0" />
-                          ) : (
-                            <ChevronDown className="w-4 h-4 text-[#64748B] shrink-0" />
-                          )}
-                        </button>
-                        <AnimatePresence>
-                          {isOpen && (
-                            <motion.div
-                              initial={
-                                shouldAnimate
-                                  ? { opacity: 0, height: 0 }
-                                  : false
-                              }
-                              animate={{ opacity: 1, height: 'auto' }}
-                              exit={
-                                shouldAnimate
-                                  ? { opacity: 0, height: 0 }
-                                  : undefined
-                              }
-                              className="overflow-hidden"
-                            >
-                              <p className="px-3.5 pb-3 pt-1 text-xs text-[#334E7B] dark:text-slate-300 leading-relaxed border-t border-[#F1F5F9] dark:border-slate-800">
-                                {item.a}
-                              </p>
-                            </motion.div>
-                          )}
-                        </AnimatePresence>
-                      </div>
-                    );
-                  })}
-                </div>
-              </div>
-
-              <div>
-                <h3 className="font-display font-extrabold text-lg text-[#0E2954] dark:text-white mb-2">
-                  Сохранить настройки и задания в файл
-                </h3>
-                <p className="text-xs text-[#475569] dark:text-slate-400 mb-4">
-                  Если хотите перенести свои цвета, ссылки и домашние задания на другой телефон или планшет — скачайте файл и загрузите его там.
-                </p>
-
-                <div className="flex flex-wrap items-center gap-3">
-                  <motion.button
-                    type="button"
-                    whileHover={shouldAnimate ? { scale: 1.02 } : undefined}
-                    whileTap={shouldAnimate ? { scale: 0.97 } : undefined}
-                    onClick={onExportBackup}
-                    className="inline-flex items-center gap-2 px-4 py-2.5 text-xs font-bold bg-[#FFE135] border-2 border-[#0E2954] text-[#0E2954] rounded-xl cursor-pointer"
+                      }
+                      applySetting({ subjectLinks: updated });
+                      if (onSaveLinksAsDefault) onSaveLinksAsDefault();
+                      setLinksSavedNotice(true);
+                      window.setTimeout(() => setLinksSavedNotice(false), 2000);
+                    }}
+                    className="px-3 py-1.5 text-[11px] font-bold bg-[#1D4ED8] text-white rounded-xl cursor-pointer whitespace-nowrap shrink-0"
                   >
-                    <Download className="w-4 h-4" />
-                    Скачать копию в файл
-                  </motion.button>
-
-                  <motion.button
-                    type="button"
-                    whileHover={shouldAnimate ? { scale: 1.02 } : undefined}
-                    whileTap={shouldAnimate ? { scale: 0.97 } : undefined}
-                    onClick={() => fileInputRef.current?.click()}
-                    className="inline-flex items-center gap-2 px-4 py-2.5 text-xs font-bold bg-white dark:bg-slate-800 border border-[#CBD8E6] dark:border-slate-700 text-[#0E2954] dark:text-white rounded-xl hover:bg-[#F8FAFC] cursor-pointer"
-                  >
-                    <Upload className="w-4 h-4" />
-                    Загрузить из файла
-                  </motion.button>
-                  <input
-                    ref={fileInputRef}
-                    type="file"
-                    accept="application/json"
-                    onChange={handleFileImport}
-                    className="hidden"
-                  />
-                </div>
-
-                {importNotice && (
-                  <p className="mt-3 text-xs font-semibold text-[#1D4ED8] dark:text-sky-300">
-                    {importNotice}
-                  </p>
+                    Ко всем
+                  </button>
                 )}
               </div>
+            </div>
 
-              <div className="pt-5 border-t border-[#E2E8F0] dark:border-slate-800">
-                <h3 className="font-display font-bold text-base text-[#0E2954] dark:text-white mb-1">
-                  Вернуть стандартный вид 5М
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+              {KNOWN_SUBJECTS.map((subj) => {
+                const st = getSubjectStyle(subj, settings.subjectColors);
+                return (
+                  <div
+                    key={subj}
+                    className="p-2.5 rounded-xl bg-[#F8FBFE] dark:bg-slate-800/70 border border-[#DCE8F5] dark:border-slate-700 min-w-0"
+                  >
+                    <label className="flex items-center gap-1.5 text-[11px] font-bold text-[#0E2954] dark:text-slate-200 mb-1">
+                      <span
+                        className="w-2 h-2 rounded-full shrink-0"
+                        style={{ backgroundColor: st.accentHex }}
+                      />
+                      <span className="truncate">{subj}</span>
+                    </label>
+                    <input
+                      type="url"
+                      value={settings.subjectLinks[subj] || ''}
+                      onChange={(e) =>
+                        applySetting({
+                          subjectLinks: {
+                            ...settings.subjectLinks,
+                            [subj]: e.target.value,
+                          },
+                        })
+                      }
+                      placeholder={
+                        settings.defaultMeetingUrl
+                          ? settings.defaultMeetingUrl
+                          : 'https://...'
+                      }
+                      className="w-full px-2.5 py-1.5 text-[11.5px] text-[#0E2954] dark:text-white bg-white dark:bg-slate-900 border border-[#CBD8E6] dark:border-slate-700 rounded-lg focus:outline-none focus:border-[#1D4ED8]"
+                    />
+                  </div>
+                );
+              })}
+            </div>
+
+            <div className="pt-2.5 border-t border-[#E2E8F0] dark:border-slate-800 space-y-2">
+              <div className="text-xs font-bold text-[#0E2954] dark:text-white">
+                Дополнительные ссылки
+              </div>
+              {(settings.customLinks || []).length > 0 && (
+                <div className="space-y-1.5">
+                  {(settings.customLinks || []).map((lnk) => (
+                    <div
+                      key={lnk.id}
+                      className="flex items-center justify-between gap-2 px-3 py-1.5 rounded-xl bg-[#F8FBFE] dark:bg-slate-800 border border-[#DCE8F5] dark:border-slate-700 min-w-0"
+                    >
+                      <a
+                        href={sanitizeHttpUrl(lnk.url) || '#'}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="inline-flex items-center gap-1.5 text-xs font-bold text-[#1D4ED8] dark:text-sky-300 hover:underline min-w-0 truncate"
+                      >
+                        <ExternalLink className="w-3.5 h-3.5 shrink-0" />
+                        <span className="truncate">{lnk.title}</span>
+                      </a>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          applySetting({
+                            customLinks: (settings.customLinks || []).filter(
+                              (x) => x.id !== lnk.id
+                            ),
+                          })
+                        }
+                        className="p-0.5 text-[#94A3B8] hover:text-[#EF4444] cursor-pointer shrink-0"
+                        aria-label="Удалить ссылку"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              )}
+
+              <div className="grid grid-cols-1 sm:grid-cols-12 gap-1.5">
+                <input
+                  type="text"
+                  value={newCustomTitle}
+                  onChange={(e) => setNewCustomTitle(e.target.value)}
+                  placeholder="Название"
+                  className="sm:col-span-4 min-w-0 px-2.5 py-1.5 text-xs text-[#0E2954] dark:text-white bg-white dark:bg-slate-900 border border-[#CBD8E6] dark:border-slate-700 rounded-xl focus:outline-none focus:border-[#1D4ED8]"
+                />
+                <input
+                  type="url"
+                  value={newCustomUrl}
+                  onChange={(e) => setNewCustomUrl(e.target.value)}
+                  placeholder="https://..."
+                  className="sm:col-span-6 min-w-0 px-2.5 py-1.5 text-xs text-[#0E2954] dark:text-white bg-white dark:bg-slate-900 border border-[#CBD8E6] dark:border-slate-700 rounded-xl focus:outline-none focus:border-[#1D4ED8]"
+                />
+                <button
+                  type="button"
+                  disabled={!newCustomTitle.trim() || !newCustomUrl.trim()}
+                  onClick={() => {
+                    const rawUrl = newCustomUrl.trim();
+                    const formattedUrl = /^https?:\/\//i.test(rawUrl)
+                      ? rawUrl
+                      : `https://${rawUrl}`;
+                    const safeUrl = sanitizeHttpUrl(formattedUrl);
+                    if (!safeUrl) return;
+                    applySetting({
+                      customLinks: [
+                        ...(settings.customLinks || []),
+                        {
+                          id: `lnk-${Date.now()}`,
+                          title: newCustomTitle.trim(),
+                          url: safeUrl,
+                        },
+                      ],
+                    });
+                    setNewCustomTitle('');
+                    setNewCustomUrl('');
+                  }}
+                  className="sm:col-span-2 inline-flex items-center justify-center gap-1 px-2.5 py-1.5 text-xs font-bold bg-[#FFE135] border border-[#0E2954]/30 text-[#0E2954] rounded-xl disabled:opacity-45 cursor-pointer"
+                >
+                  <Plus className="w-3.5 h-3.5" />
+                  Доб.
+                </button>
+              </div>
+            </div>
+          </motion.div>
+        )}
+
+        {/* 5. DATA, BACKUP & PWA SHELF (no parent help wall!) */}
+        {activeShelf === 'backup' && (
+          <motion.div
+            key="shelf-backup"
+            initial={shouldAnimate ? { opacity: 0, y: 4 } : false}
+            animate={{ opacity: 1, y: 0 }}
+            transition={{ duration: 0.14 }}
+            className="pt-3.5 space-y-3"
+          >
+            <PWAInstallSettingsCard />
+
+            <div className="p-3 rounded-2xl bg-[#F8FBFE] dark:bg-slate-800/70 border border-[#DCE8F5] dark:border-slate-700 space-y-2.5">
+              <div>
+                <h3 className="font-display font-extrabold text-sm text-[#0E2954] dark:text-white">
+                  Резервная копия
                 </h3>
-                <p className="text-xs text-[#475569] dark:text-slate-400 mb-3">
-                  Вернёт стандартные цвета и очистит список ДЗ на этом устройстве (сохранённые вами ссылки останутся).
+                <p className="text-[11px] text-[#475569] dark:text-slate-400 mt-0.5">
+                  Экспорт и импорт настроек, ссылок и ДЗ файлом.
                 </p>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  onClick={onExportBackup}
+                  className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-bold bg-[#FFE135] border-2 border-[#0E2954] text-[#0E2954] rounded-xl cursor-pointer"
+                >
+                  <Download className="w-3.5 h-3.5" />
+                  Скачать копию
+                </button>
+                <button
+                  type="button"
+                  onClick={() => fileInputRef.current?.click()}
+                  className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-bold bg-white dark:bg-slate-900 border border-[#CBD8E6] dark:border-slate-700 text-[#0E2954] dark:text-white rounded-xl cursor-pointer"
+                >
+                  <Upload className="w-3.5 h-3.5" />
+                  Загрузить
+                </button>
+                <input
+                  ref={fileInputRef}
+                  type="file"
+                  accept="application/json"
+                  onChange={handleFileImport}
+                  className="hidden"
+                />
+              </div>
+
+              {importNotice && (
+                <p className="text-xs font-semibold text-[#1D4ED8] dark:text-sky-300">
+                  {importNotice}
+                </p>
+              )}
+            </div>
+
+            <div className="p-3 rounded-2xl bg-[#FEF2F2]/60 dark:bg-red-950/20 border border-[#FCA5A5]/70 dark:border-red-900/60 space-y-2">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <h3 className="font-display font-bold text-sm text-[#0E2954] dark:text-white">
+                    Сброс оформления и ДЗ
+                  </h3>
+                  <p className="text-[11px] text-[#475569] dark:text-slate-400">
+                    Сохранённые ссылки останутся.
+                  </p>
+                </div>
 
                 {!confirmReset ? (
                   <button
                     type="button"
                     onClick={() => setConfirmReset(true)}
-                    className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold bg-white dark:bg-slate-800 border border-[#FCA5A5] text-[#DC2626] rounded-xl hover:bg-[#FEF2F2] dark:hover:bg-red-950/30 cursor-pointer"
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-bold bg-white dark:bg-slate-800 border border-[#FCA5A5] text-[#DC2626] rounded-xl cursor-pointer"
                   >
                     <RotateCcw className="w-3.5 h-3.5" />
-                    Сбросить оформление и ДЗ
+                    Сбросить
                   </button>
                 ) : (
-                  <div className="flex flex-wrap items-center gap-2.5 p-3 rounded-2xl bg-[#FEF2F2] dark:bg-red-950/30 border border-[#FCA5A5]">
-                    <span className="text-xs font-semibold text-[#991B1B] dark:text-red-300">
-                      Точно сбросить оформление и ДЗ?
-                    </span>
+                  <div className="flex items-center gap-1.5">
                     <button
                       type="button"
                       onClick={() => {
                         onResetAll();
                         setConfirmReset(false);
                       }}
-                      className="px-3 py-1.5 text-xs font-bold bg-[#DC2626] text-white rounded-lg cursor-pointer"
+                      className="px-2.5 py-1.5 text-xs font-bold bg-[#DC2626] text-white rounded-lg cursor-pointer"
                     >
-                      Да, сбросить
+                      Да
                     </button>
                     <button
                       type="button"
                       onClick={() => setConfirmReset(false)}
-                      className="px-3 py-1.5 text-xs font-semibold text-[#475569] dark:text-slate-300 bg-white dark:bg-slate-800 rounded-lg cursor-pointer"
+                      className="px-2.5 py-1.5 text-xs font-semibold text-[#475569] dark:text-slate-300 bg-white dark:bg-slate-800 border border-[#CBD8E6] dark:border-slate-700 rounded-lg cursor-pointer"
                     >
-                      Отмена
+                      Нет
                     </button>
                   </div>
                 )}
               </div>
-            </motion.div>
-          )}
+            </div>
+          </motion.div>
+        )}
       </PosterFrame>
     </div>
   );

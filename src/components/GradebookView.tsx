@@ -1512,27 +1512,23 @@ export const GradebookView: React.FC<GradebookViewProps> = ({
       <PosterHeroHeader
         title={
           gradebookMode === 'diary'
-            ? 'Мой дневник'
+            ? 'Дневник'
             : gradebookMode === 'final'
-            ? 'Итоговые оценки'
-            : 'Электронный журнал'
+            ? 'Итоги'
+            : 'Журнал'
         }
         badgeText={
           gradebookMode === 'subjects' && activeSheetTitle
-            ? `Класс 5М · ${activeSheetTitle}`
-            : 'Класс 5М'
+            ? activeSheetTitle
+            : '5М'
         }
         subtitle={
-          meta?.title
-            ? `${meta.title}${
-                lastSyncedAt
-                  ? ` · обновлено в ${lastSyncedAt.toLocaleTimeString('ru-RU', {
-                      hour: '2-digit',
-                      minute: '2-digit',
-                    })}`
-                  : ''
-              }`
-            : undefined
+          lastSyncedAt
+            ? `Обновлено в ${lastSyncedAt.toLocaleTimeString('ru-RU', {
+                hour: '2-digit',
+                minute: '2-digit',
+              })}`
+            : 'Оценки класса 5М'
         }
         frameColorHex={frameColorHex}
         animationIntensity={effectiveIntensity}

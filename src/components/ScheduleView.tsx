@@ -458,7 +458,7 @@ export const ScheduleView: React.FC<ScheduleViewProps> = ({
     <div className="space-y-7">
       {/* Hero Poster Banner */}
       <PosterHeroHeader
-        title="Расписание уроков"
+        title="Расписание"
         badgeText={settings.className}
         frameColorHex={frameColorHex}
         animationIntensity={effectiveIntensity}

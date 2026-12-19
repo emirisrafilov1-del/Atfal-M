@@ -406,8 +406,8 @@ export const HomeworkView: React.FC<HomeworkViewProps> = ({
   return (
     <div className="space-y-6">
       <PosterHeroHeader
-        title="Дневник домашних заданий"
-        badgeText="Класс 5М · Дневник ДЗ"
+        title="Дневник ДЗ"
+        badgeText="5М"
         frameColorHex={frameColorHex}
         animationIntensity={effectiveIntensity}
         compact

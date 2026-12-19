@@ -604,16 +604,16 @@ export const PWAInstallBanner: React.FC<{ hidden?: boolean }> = ({
 
   return (
     <>
-      <div className="mb-5 p-3.5 sm:px-4 rounded-2xl bg-[#FFFDF5] dark:bg-slate-900 border-2 border-[#1D4ED8]/70 dark:border-slate-700 shadow-xs flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 no-print">
-        <div className="flex items-center gap-3 min-w-0">
-          <div className="w-10 h-10 rounded-xl bg-[#E5F6FE] dark:bg-sky-950/70 border border-[#1D4ED8]/30 flex items-center justify-center shrink-0">
-            <Smartphone className="w-5 h-5 text-[#1D4ED8] dark:text-sky-300" />
+      <div className="mb-5 w-full max-w-full min-w-0 overflow-hidden p-3 sm:px-4 rounded-2xl bg-[#FFFDF5] dark:bg-slate-900 border-2 border-[#1D4ED8]/70 dark:border-slate-700 shadow-xs flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2.5 sm:gap-3 no-print">
+        <div className="flex items-center gap-2.5 sm:gap-3 min-w-0">
+          <div className="w-9 h-9 sm:w-10 sm:h-10 rounded-xl bg-[#E5F6FE] dark:bg-sky-950/70 border border-[#1D4ED8]/30 flex items-center justify-center shrink-0">
+            <Smartphone className="w-4 h-4 sm:w-5 sm:h-5 text-[#1D4ED8] dark:text-sky-300" />
           </div>
-          <div className="min-w-0">
-            <div className="text-xs sm:text-sm font-extrabold text-[#0E2954] dark:text-white leading-tight">
+          <div className="min-w-0 flex-1">
+            <div className="text-xs sm:text-sm font-extrabold text-[#0E2954] dark:text-white leading-tight break-words">
               Установите «5М Школа» как приложение
             </div>
-            <div className="text-[11px] sm:text-xs text-[#475569] dark:text-slate-400 leading-snug mt-0.5">
+            <div className="text-[11px] sm:text-xs text-[#475569] dark:text-slate-400 leading-snug mt-0.5 break-words">
               {isInstallable
                 ? 'Откроется на весь экран без адресной строки браузера и работает быстрее.'
                 : isIOS
@@ -623,7 +623,7 @@ export const PWAInstallBanner: React.FC<{ hidden?: boolean }> = ({
           </div>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2 shrink-0 self-end sm:self-auto">
+        <div className="flex flex-wrap items-center gap-2 max-w-full shrink-0 self-end sm:self-auto">
           {isInstallable ? (
             <button
               type="button"

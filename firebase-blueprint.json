@@ -205,12 +205,12 @@
         "audioDataUrl": {
           "type": "string",
           "minLength": 30,
-          "maxLength": 260000,
+          "maxLength": 650000,
           "pattern": "^data:audio/(webm|ogg|mp4|mpeg|aac|wav|x-m4a)([;][ a-zA-Z0-9_=+.,\\-]+)*;base64,[A-Za-z0-9+/=]+$"
         },
         "audioDurationSec": {
           "type": "integer",
-          "description": "Voice message duration in seconds (1-60)."
+          "description": "Voice message duration in seconds (1-180)."
         },
         "imageDataUrl": {
           "type": "string",
@@ -323,12 +323,12 @@
         "audioDataUrl": {
           "type": "string",
           "minLength": 30,
-          "maxLength": 260000,
+          "maxLength": 650000,
           "pattern": "^data:audio/(webm|ogg|mp4|mpeg|aac|wav|x-m4a)([;][ a-zA-Z0-9_=+.,\\-]+)*;base64,[A-Za-z0-9+/=]+$"
         },
         "audioDurationSec": {
           "type": "integer",
-          "description": "Voice message duration in seconds (1-60)."
+          "description": "Voice message duration in seconds (1-180)."
         },
         "imageDataUrl": {
           "type": "string",
@@ -349,6 +349,165 @@
         "studentUid",
         "studentName",
         "ustazName",
+        "senderRole",
+        "senderUid",
+        "senderName",
+        "text",
+        "createdAt"
+      ]
+    },
+    "DirectThread": {
+      "title": "DirectThread",
+      "description": "Private 1-on-1 thread header scoped to a single verified student account and a single staff recipient.",
+      "type": "object",
+      "properties": {
+        "threadId": {
+          "type": "string",
+          "minLength": 20,
+          "maxLength": 64,
+          "pattern": "^stu_(0[1-9]|1[0-4])__[a-f0-9]{16}$"
+        },
+        "studentUid": {
+          "type": "string",
+          "minLength": 6,
+          "maxLength": 16,
+          "pattern": "^stu_(0[1-9]|1[0-4])$"
+        },
+        "studentName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 60
+        },
+        "ustazName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 60
+        },
+        "recipientStaffKey": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 60
+        },
+        "lastMessagePreview": {
+          "type": "string",
+          "maxLength": 160
+        },
+        "lastSenderRole": {
+          "type": "string",
+          "enum": ["student", "ustaz"]
+        },
+        "unreadForUstaz": {
+          "type": "boolean"
+        },
+        "unreadForStudent": {
+          "type": "boolean"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "threadId",
+        "studentUid",
+        "studentName",
+        "ustazName",
+        "recipientStaffKey",
+        "lastMessagePreview",
+        "lastSenderRole",
+        "unreadForUstaz",
+        "unreadForStudent",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "ScopedDirectMessage": {
+      "title": "ScopedDirectMessage",
+      "description": "Private message strictly scoped to one student and one staff recipient.",
+      "type": "object",
+      "properties": {
+        "threadId": {
+          "type": "string",
+          "minLength": 20,
+          "maxLength": 64,
+          "pattern": "^stu_(0[1-9]|1[0-4])__[a-f0-9]{16}$"
+        },
+        "studentUid": {
+          "type": "string",
+          "minLength": 6,
+          "maxLength": 16,
+          "pattern": "^stu_(0[1-9]|1[0-4])$"
+        },
+        "studentName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 60
+        },
+        "ustazName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 60
+        },
+        "recipientStaffKey": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 60
+        },
+        "senderRole": {
+          "type": "string",
+          "enum": ["student", "ustaz"]
+        },
+        "senderUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "senderName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 60
+        },
+        "text": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 1500
+        },
+        "audioDataUrl": {
+          "type": "string",
+          "minLength": 30,
+          "maxLength": 650000,
+          "pattern": "^data:audio/(webm|ogg|mp4|mpeg|aac|wav|x-m4a)([;][ a-zA-Z0-9_=+.,\\-]+)*;base64,[A-Za-z0-9+/=]+$"
+        },
+        "audioDurationSec": {
+          "type": "integer",
+          "description": "Voice message duration in seconds (1-180)."
+        },
+        "imageDataUrl": {
+          "type": "string",
+          "minLength": 30,
+          "maxLength": 320000,
+          "pattern": "^data:image/(jpeg|jpg|png|webp|gif);base64,[A-Za-z0-9+/=]+$"
+        },
+        "editedAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "threadId",
+        "studentUid",
+        "studentName",
+        "ustazName",
+        "recipientStaffKey",
         "senderRole",
         "senderUid",
         "senderName",
@@ -435,15 +594,23 @@
     },
     "/student_threads/{accountId}": {
       "schema": { "$ref": "#/entities/StudentThread" },
-      "description": "Private thread metadata per verified student account ID (stu_01..stu_14)."
+      "description": "Legacy thread metadata per verified student account ID (stu_01..stu_14)."
     },
     "/student_threads/{accountId}/messages/{messageId}": {
       "schema": { "$ref": "#/entities/DirectMessage" },
-      "description": "Private 1-on-1 messages between a verified student account and Ustazs."
+      "description": "Legacy messages between a verified student account and Ustazs."
     },
     "/student_threads/{accountId}/read_cursors/{readerKey}": {
       "schema": { "$ref": "#/entities/ReadCursor" },
-      "description": "Last-read watermarks inside a private student-Ustaz thread."
+      "description": "Legacy read watermarks."
+    },
+    "/direct_threads/{threadId}": {
+      "schema": { "$ref": "#/entities/DirectThread" },
+      "description": "Private 1-on-1 thread metadata scoped strictly to one student account and one staff recipient."
+    },
+    "/direct_threads/{threadId}/messages/{messageId}": {
+      "schema": { "$ref": "#/entities/ScopedDirectMessage" },
+      "description": "Private 1-on-1 messages strictly readable and writable only by that student and that exact staff recipient."
     }
   }
 }

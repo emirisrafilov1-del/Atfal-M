@@ -102,6 +102,8 @@ export type ThemeId =
   | 'ocean'
   | 'night';
 
+export type ThemeMode = 'light' | 'dark' | 'system';
+
 export interface ThemeConfig {
   id: ThemeId;
   name: string;
@@ -233,11 +235,83 @@ export const DEFAULT_DAILY_HABITS: DailyHabitItem[] = [
   { id: 'hab-4', label: 'Повторить новые правила или слова 10 минут', done: false },
 ];
 
+export type ChatFontSize = 'sm' | 'md' | 'lg' | 'xl';
+export type ChatBubbleStyle = 'rounded' | 'compact' | 'pill';
+export type ChatDensity = 'compact' | 'comfortable' | 'spacious';
+export type ChatBubbleWidth = 'normal' | 'wide';
+export type ChatWallpaper =
+  | 'sky'
+  | 'dots'
+  | 'grid'
+  | 'warm'
+  | 'mint'
+  | 'lavender'
+  | 'midnight'
+  | 'plain';
+export type ChatAnimationLevel = 'max' | 'smooth' | 'off';
+export type ChatComposerHeight = 'compact' | 'normal' | 'tall';
+export type ChatDoubleTapEmoji = '❤️' | '👍' | '🔥' | '⭐' | '😊' | '🤲';
+
+export interface ChatSettings {
+  fontSize: ChatFontSize;
+  bubbleStyle: ChatBubbleStyle;
+  density: ChatDensity;
+  bubbleWidth: ChatBubbleWidth;
+  showAvatars: boolean;
+  showTimestamps: boolean;
+  showSenderNames: boolean;
+  showDayDividers: boolean;
+  wallpaper: ChatWallpaper;
+  showOrbsAndSparkles: boolean;
+  showWatermark: boolean;
+  animationLevel: ChatAnimationLevel;
+  sendBurst: boolean;
+  doubleTapHeart: boolean;
+  defaultDoubleTapEmoji: ChatDoubleTapEmoji;
+  enterToSend: boolean;
+  showEmojiButton: boolean;
+  showPaperclipButton: boolean;
+  composerHeight: ChatComposerHeight;
+  showUnreadBadges: boolean;
+  showUnreadDivider: boolean;
+  autoScrollOnSend: boolean;
+  soundOnReceive: boolean;
+  compactChatList: boolean;
+}
+
+export const DEFAULT_CHAT_SETTINGS: ChatSettings = {
+  fontSize: 'md',
+  bubbleStyle: 'rounded',
+  density: 'comfortable',
+  bubbleWidth: 'normal',
+  showAvatars: true,
+  showTimestamps: true,
+  showSenderNames: true,
+  showDayDividers: true,
+  wallpaper: 'sky',
+  showOrbsAndSparkles: true,
+  showWatermark: true,
+  animationLevel: 'max',
+  sendBurst: true,
+  doubleTapHeart: true,
+  defaultDoubleTapEmoji: '❤️',
+  enterToSend: true,
+  showEmojiButton: true,
+  showPaperclipButton: true,
+  composerHeight: 'normal',
+  showUnreadBadges: true,
+  showUnreadDivider: true,
+  autoScrollOnSend: true,
+  soundOnReceive: true,
+  compactChatList: false,
+};
+
 export interface AppSettings {
   schoolName: string;
   className: string;
   bannerSubtitle: string;
   theme: ThemeId;
+  themeMode?: ThemeMode;
   weekPreset: WeekPreset;
   cardShape: CardShape;
   tableDensity: TableDensity;
@@ -260,6 +334,7 @@ export interface AppSettings {
   customLinks: Array<{ id: string; title: string; url: string }>;
   subjectColors: Record<string, SubjectColorKey>;
   timeSlots: TimeSlot[];
+  chatSettings: ChatSettings;
 }
 
 export const DEFAULT_SETTINGS: AppSettings = {
@@ -267,6 +342,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   className: 'Класс 5М',
   bannerSubtitle: 'Онлайн-школа',
   theme: 'sunny',
+  themeMode: 'light',
   weekPreset: 'sun-thu',
   cardShape: 'pill',
   tableDensity: 'normal',
@@ -289,6 +365,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   customLinks: [],
   subjectColors: {},
   timeSlots: DEFAULT_TIME_SLOTS,
+  chatSettings: DEFAULT_CHAT_SETTINGS,
 };
 
 export type HomeworkPriority = 'normal' | 'important' | 'urgent';

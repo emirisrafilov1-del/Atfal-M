@@ -52,8 +52,8 @@ export const chatDb = initChatDb();
 export const MAX_CHAT_NAME_LENGTH = 60;
 export const MAX_CHAT_TEXT_LENGTH = 1500;
 export const MAX_PREVIEW_LENGTH = 160;
-export const MAX_VOICE_SECONDS = 60;
-export const MAX_AUDIO_DATA_URL_LENGTH = 260000;
+export const MAX_VOICE_SECONDS = 180;
+export const MAX_AUDIO_DATA_URL_LENGTH = 650000;
 export const MAX_IMAGE_DATA_URL_LENGTH = 320000;
 export const DEFAULT_USTAZ_NAME = 'Устаза Петимат Аюбовна (Математика)';
 
@@ -94,7 +94,121 @@ export const LEGACY_MISLABELED_ROSTER_ENTRIES = new Set([
   'Устаз класса 5М',
   'Устаза Марьям Абдурахмановна (Классный рук.)',
   'Устаза Ханифа (Модератор)',
+  'Устаза Мурад Аятоллаевич (География)',
+  'Устаза Мурад Аятоллаевич',
+  'Устаза Мурад',
 ]);
+
+const MALE_NAME_RE =
+  /(?:^|[\s,()\-–—])(?:мурад|адам|ибрагим|мухаммад|мухаммед|ахмад|ахмед|али|юсуф|ислам|умар|омар|магомед|руслан|салих|хасан|хусейн|камиль|амин|эмир|карим|муслим|малик|юнус|махди|халид|хамза|тимур|артур|дамир|амир|абдурахман|абдуллах|абдулла|иса|муса|рамазан|сулейман|осман|усман|билал|заид|зейд|тарик|ильяс|дауд|шамиль|мансур|ансар|нур|фарид|саид|рашид)(?:$|[\s,()\-–—])/i;
+
+const MALE_PATRONYMIC_RE = /(?:ович|евич|ич|оглы)(?:$|[\s,()\-–—])/i;
+
+function isLikelyMaleStaffName(raw: string): boolean {
+  const lower = raw.toLowerCase();
+  return MALE_PATRONYMIC_RE.test(lower) || MALE_NAME_RE.test(lower);
+}
+
+export type StaffRoleType = 'classLead' | 'moderator' | 'ustaz_m' | 'ustaz_f';
+
+export interface StaffProfileMeta {
+  rawName: string;
+  baseKey: string;
+  role: StaffRoleType;
+  roleLabel: string;
+  roleShortLabel: string;
+  cleanFirstName: string;
+  shortDisplayName: string;
+  subject: string;
+}
+
+export function getStaffProfileMeta(rawName: string): StaffProfileMeta {
+  const trimmed = (rawName || '').trim().replace(/\s+/g, ' ');
+  const baseKey = normalizeStaffBaseName(trimmed);
+  const parenMatch = trimmed.match(/\(([^)]*)\)\s*$/);
+  const parenContent = (parenMatch?.[1] || '').trim();
+  const lowerFull = trimmed.toLowerCase();
+  const lowerBase = baseKey.toLowerCase();
+
+  let role: StaffRoleType = 'ustaz_f';
+  if (
+    lowerFull.startsWith('классная руководительница') ||
+    lowerFull.startsWith('классный руководитель') ||
+    lowerFull.startsWith('кл. рук') ||
+    /классн(?:ый|ая)\s+рук/i.test(parenContent) ||
+    lowerBase.includes('марьям')
+  ) {
+    role = 'classLead';
+  } else if (
+    lowerFull.startsWith('модератор') ||
+    /модератор/i.test(parenContent) ||
+    lowerBase.includes('ханифа')
+  ) {
+    role = 'moderator';
+  } else if (
+    isLikelyMaleStaffName(baseKey) ||
+    lowerBase.startsWith('устаз ') ||
+    lowerBase === 'устаз'
+  ) {
+    role = 'ustaz_m';
+  } else {
+    role = 'ustaz_f';
+  }
+
+  const stripped = baseKey
+    .replace(
+      /^(?:классная\s+руководительница|классный\s+руководитель|кл\.\s*рук\.?|модератор|устаза|устаз)\s+/i,
+      ''
+    )
+    .trim();
+  const parts = stripped.split(/\s+/).filter(Boolean);
+  const cleanFirstName = parts[0] || stripped || 'Сотрудник';
+
+  const subject =
+    role === 'classLead' || role === 'moderator'
+      ? ''
+      : /классн|модератор/i.test(parenContent)
+        ? ''
+        : parenContent;
+
+  const roleLabel =
+    role === 'classLead'
+      ? 'Классная руководительница'
+      : role === 'moderator'
+        ? 'Модератор'
+        : role === 'ustaz_m'
+          ? 'Устаз'
+          : 'Устаза';
+
+  const roleShortLabel =
+    role === 'classLead'
+      ? 'Кл. рук.'
+      : role === 'moderator'
+        ? 'Модератор'
+        : role === 'ustaz_m'
+          ? 'Устаз'
+          : 'Устаза';
+
+  const shortDisplayName =
+    role === 'classLead'
+      ? `Кл. рук. ${cleanFirstName}`
+      : role === 'moderator'
+        ? `Модератор ${cleanFirstName}`
+        : role === 'ustaz_m'
+          ? `Устаз ${cleanFirstName}`
+          : `Устаза ${cleanFirstName}`;
+
+  return {
+    rawName: trimmed,
+    baseKey,
+    role,
+    roleLabel,
+    roleShortLabel,
+    cleanFirstName,
+    shortDisplayName,
+    subject,
+  };
+}
 
 export function formatJournalTeacherTitle(
   rawName: string,
@@ -102,19 +216,15 @@ export function formatJournalTeacherTitle(
 ): string {
   const cleaned = rawName.trim().replace(/\s+/g, ' ');
   if (!cleaned) return '';
-  if (/^устаз[а]?\s/i.test(cleaned)) {
-    return subjectsLabel
-      ? `${cleaned} (${subjectsLabel})`.slice(0, MAX_CHAT_NAME_LENGTH)
-      : cleaned.slice(0, MAX_CHAT_NAME_LENGTH);
+  if (/^классн(?:ая|ый)\s+рук/i.test(cleaned) || /^модератор\b/i.test(cleaned)) {
+    return cleaned.slice(0, MAX_CHAT_NAME_LENGTH);
   }
-  const lower = cleaned.toLowerCase();
-  const isMale =
-    /(?:ович|евич|ич)\b/i.test(lower) ||
-    /^(?:мурад|адам|ибрагим|мухаммад|ахмад|али|юсуф|ислам|умар)\b/i.test(lower);
+  const withoutTitle = cleaned.replace(/^устаз[а]?\s+/i, '').trim();
+  const isMale = isLikelyMaleStaffName(withoutTitle);
   const title = isMale ? 'Устаз' : 'Устаза';
   const full = subjectsLabel
-    ? `${title} ${cleaned} (${subjectsLabel})`
-    : `${title} ${cleaned}`;
+    ? `${title} ${withoutTitle} (${subjectsLabel})`
+    : `${title} ${withoutTitle}`;
   return full.slice(0, MAX_CHAT_NAME_LENGTH);
 }
 
@@ -124,13 +234,37 @@ export function formatJournalStaffRoleTitle(
 ): string {
   const cleaned = rawName.trim().replace(/\s+/g, ' ');
   if (!cleaned) return '';
+  const stripped = cleaned
+    .replace(
+      /^(?:классная\s+руководительница|классный\s+руководитель|кл\.\s*рук\.?|модератор|устаза|устаз)\s+/i,
+      ''
+    )
+    .trim();
   if (roleType === 'classLead') {
-    return `Классная руководительница ${cleaned}`.slice(
+    return `Классная руководительница ${stripped}`.slice(
       0,
       MAX_CHAT_NAME_LENGTH
     );
   }
-  return `Модератор ${cleaned}`.slice(0, MAX_CHAT_NAME_LENGTH);
+  return `Модератор ${stripped}`.slice(0, MAX_CHAT_NAME_LENGTH);
+}
+
+export function normalizeStaffBaseName(rawName: string): string {
+  return rawName
+    .trim()
+    .replace(/\s*\([^)]*\)\s*$/, '')
+    .trim();
+}
+
+export async function computeDirectThreadId(
+  studentAccountId: string,
+  staffName: string
+): Promise<string> {
+  const baseName = normalizeStaffBaseName(staffName);
+  const digest = await sha256Hex(
+    `atfal5m-dm-v1:${studentAccountId.trim()}:${baseName}`
+  );
+  return `${studentAccountId.trim()}__${digest.slice(0, 16)}`;
 }
 
 export enum OperationType {
@@ -470,9 +604,11 @@ export interface GeneralMessageItem {
 
 export interface DirectMessageItem {
   id: string;
+  threadId: string;
   studentUid: string;
   studentName: string;
   ustazName: string;
+  recipientStaffKey: string;
   senderRole: 'student' | 'ustaz';
   senderUid: string;
   senderName: string;
@@ -493,8 +629,11 @@ export interface ReadCursorItem {
 }
 
 export interface StudentThreadSummary {
+  threadId: string;
   studentUid: string;
   studentName: string;
+  ustazName: string;
+  recipientStaffKey: string;
   lastMessagePreview: string;
   lastSenderRole: 'student' | 'ustaz';
   unreadForUstaz: boolean;
@@ -958,7 +1097,7 @@ export async function sendDirectMessage(params: {
   text: string;
   voice?: VoiceAttachment;
   image?: ImageAttachment;
-}): Promise<void> {
+}): Promise<string | undefined> {
   const user = await ensureChatAuth();
   const cleanText = sanitizeText(params.text, MAX_CHAT_TEXT_LENGTH);
   const validVoice = validateVoiceAttachment(params.voice);
@@ -969,20 +1108,26 @@ export async function sendDirectMessage(params: {
   );
   const cleanUstazName =
     sanitizeText(params.ustazName, MAX_CHAT_NAME_LENGTH) || DEFAULT_USTAZ_NAME;
+  const recipientStaffKey = normalizeStaffBaseName(cleanUstazName);
   const cleanSenderName =
     sanitizeText(params.senderName, MAX_CHAT_NAME_LENGTH) ||
     (params.senderRole === 'ustaz' ? cleanUstazName : cleanStudentName);
 
-  if (!cleanText && !validVoice && !validImage) return;
+  if (!cleanText && !validVoice && !validImage) return undefined;
   if (!cleanStudentName) {
     throw new Error('Выберите получателя.');
   }
+  if (!recipientStaffKey) {
+    throw new Error('Выберите устаза или сотрудника.');
+  }
 
-  const threadRef = doc(chatDb, 'student_threads', params.targetStudentUid);
-  const msgRef = doc(
-    collection(chatDb, 'student_threads', params.targetStudentUid, 'messages')
+  const threadId = await computeDirectThreadId(
+    params.targetStudentUid,
+    cleanUstazName
   );
-  const path = `student_threads/${params.targetStudentUid}/messages/${msgRef.id}`;
+  const threadRef = doc(chatDb, 'direct_threads', threadId);
+  const msgRef = doc(collection(chatDb, 'direct_threads', threadId, 'messages'));
+  const path = `direct_threads/${threadId}/messages/${msgRef.id}`;
 
   try {
     const existingThread = await getDoc(threadRef);
@@ -1007,8 +1152,11 @@ export async function sendDirectMessage(params: {
       });
     } else {
       batch.set(threadRef, {
+        threadId,
         studentUid: params.targetStudentUid,
         studentName: cleanStudentName,
+        ustazName: cleanUstazName,
+        recipientStaffKey,
         lastMessagePreview: preview,
         lastSenderRole: params.senderRole,
         unreadForUstaz: params.senderRole === 'student',
@@ -1019,9 +1167,11 @@ export async function sendDirectMessage(params: {
     }
 
     batch.set(msgRef, {
+      threadId,
       studentUid: params.targetStudentUid,
       studentName: cleanStudentName,
       ustazName: cleanUstazName,
+      recipientStaffKey,
       senderRole: params.senderRole,
       senderUid: user.uid,
       senderName: cleanSenderName,
@@ -1037,6 +1187,7 @@ export async function sendDirectMessage(params: {
     });
 
     await batch.commit();
+    return threadId;
   } catch (err) {
     if (isPermissionDeniedError(err)) {
       handleFirestoreError(err, OperationType.CREATE, path);
@@ -1046,7 +1197,7 @@ export async function sendDirectMessage(params: {
 }
 
 export async function editDirectMessage(
-  studentUid: string,
+  threadId: string,
   messageId: string,
   newText: string,
   allowEmptyIfMedia = false
@@ -1055,10 +1206,10 @@ export async function editDirectMessage(
   if (!cleanText && !allowEmptyIfMedia) {
     throw new Error('Текст сообщения не может быть пустым.');
   }
-  const path = `student_threads/${studentUid}/messages/${messageId}`;
+  const path = `direct_threads/${threadId}/messages/${messageId}`;
   try {
     await updateDoc(
-      doc(chatDb, 'student_threads', studentUid, 'messages', messageId),
+      doc(chatDb, 'direct_threads', threadId, 'messages', messageId),
       {
         text: cleanText,
         editedAt: serverTimestamp(),
@@ -1073,11 +1224,12 @@ export async function editDirectMessage(
 }
 
 export async function markThreadRead(
-  studentUid: string,
+  threadId: string,
   readerRole: 'student' | 'ustaz'
 ): Promise<void> {
-  const threadRef = doc(chatDb, 'student_threads', studentUid);
-  const path = `student_threads/${studentUid}`;
+  if (!threadId || !threadId.includes('__')) return;
+  const threadRef = doc(chatDb, 'direct_threads', threadId);
+  const path = `direct_threads/${threadId}`;
   try {
     await updateDoc(threadRef, {
       ...(readerRole === 'ustaz'
@@ -1093,13 +1245,13 @@ export async function markThreadRead(
 }
 
 export async function deleteDirectMessage(
-  studentUid: string,
+  threadId: string,
   messageId: string
 ): Promise<void> {
-  const path = `student_threads/${studentUid}/messages/${messageId}`;
+  const path = `direct_threads/${threadId}/messages/${messageId}`;
   try {
     await deleteDoc(
-      doc(chatDb, 'student_threads', studentUid, 'messages', messageId)
+      doc(chatDb, 'direct_threads', threadId, 'messages', messageId)
     );
   } catch (err) {
     if (isPermissionDeniedError(err)) {
@@ -1308,13 +1460,13 @@ export function subscribeBroadcasts(
 }
 
 export function subscribeStudentThreadMessages(
-  studentUid: string,
+  threadId: string,
   onData: (items: DirectMessageItem[]) => void,
   onError: (err: Error) => void
 ): () => void {
-  const path = `student_threads/${studentUid}/messages`;
+  const path = `direct_threads/${threadId}/messages`;
   const q = query(
-    collection(chatDb, 'student_threads', studentUid, 'messages'),
+    collection(chatDb, 'direct_threads', threadId, 'messages'),
     orderBy('createdAt', 'desc'),
     limit(80)
   );
@@ -1324,11 +1476,16 @@ export function subscribeStudentThreadMessages(
       const items: DirectMessageItem[] = snap.docs
         .map((d) => {
           const data = d.data();
+          const ustazName = String(data.ustazName || DEFAULT_USTAZ_NAME);
           return {
             id: d.id,
-            studentUid: String(data.studentUid || studentUid),
+            threadId: String(data.threadId || threadId),
+            studentUid: String(data.studentUid || ''),
             studentName: String(data.studentName || ''),
-            ustazName: String(data.ustazName || DEFAULT_USTAZ_NAME),
+            ustazName,
+            recipientStaffKey: String(
+              data.recipientStaffKey || normalizeStaffBaseName(ustazName)
+            ),
             senderRole:
               data.senderRole === 'ustaz'
                 ? ('ustaz' as const)
@@ -1456,6 +1613,111 @@ export function subscribeDirectReadCursors(
   );
 }
 
+export function subscribeStaffDirectThreads(
+  staffDisplayName: string,
+  onData: (threads: StudentThreadSummary[]) => void,
+  onError: (err: Error) => void
+): () => void {
+  const staffKey = normalizeStaffBaseName(staffDisplayName);
+  const path = 'direct_threads';
+  const q = query(
+    collection(chatDb, 'direct_threads'),
+    where('recipientStaffKey', '==', staffKey),
+    limit(100)
+  );
+  return onSnapshot(
+    q,
+    (snap) => {
+      const threads: StudentThreadSummary[] = snap.docs
+        .map((d) => {
+          const data = d.data();
+          const ustazName = String(data.ustazName || staffDisplayName);
+          return {
+            threadId: String(data.threadId || d.id),
+            studentUid: String(data.studentUid || ''),
+            studentName: String(data.studentName || 'Ученик'),
+            ustazName,
+            recipientStaffKey: String(
+              data.recipientStaffKey || normalizeStaffBaseName(ustazName)
+            ),
+            lastMessagePreview: String(data.lastMessagePreview || ''),
+            lastSenderRole: (data.lastSenderRole === 'ustaz'
+              ? 'ustaz'
+              : 'student') as 'student' | 'ustaz',
+            unreadForUstaz: Boolean(data.unreadForUstaz),
+            unreadForStudent: Boolean(data.unreadForStudent),
+            updatedAtMs: toMillis(data.updatedAt),
+          };
+        })
+        .sort((a, b) => b.updatedAtMs - a.updatedAtMs);
+      onData(threads);
+    },
+    (err) => {
+      if (isPermissionDeniedError(err)) {
+        try {
+          handleFirestoreError(err, OperationType.LIST, path);
+        } catch (wrapped) {
+          onError(wrapped instanceof Error ? wrapped : new Error(String(wrapped)));
+        }
+        return;
+      }
+      onError(err);
+    }
+  );
+}
+
+export function subscribeStudentDirectThreads(
+  studentAccountId: string,
+  onData: (threads: StudentThreadSummary[]) => void,
+  onError: (err: Error) => void
+): () => void {
+  const path = 'direct_threads';
+  const q = query(
+    collection(chatDb, 'direct_threads'),
+    where('studentUid', '==', studentAccountId),
+    limit(100)
+  );
+  return onSnapshot(
+    q,
+    (snap) => {
+      const threads: StudentThreadSummary[] = snap.docs
+        .map((d) => {
+          const data = d.data();
+          const ustazName = String(data.ustazName || DEFAULT_USTAZ_NAME);
+          return {
+            threadId: String(data.threadId || d.id),
+            studentUid: String(data.studentUid || studentAccountId),
+            studentName: String(data.studentName || 'Ученик'),
+            ustazName,
+            recipientStaffKey: String(
+              data.recipientStaffKey || normalizeStaffBaseName(ustazName)
+            ),
+            lastMessagePreview: String(data.lastMessagePreview || ''),
+            lastSenderRole: (data.lastSenderRole === 'ustaz'
+              ? 'ustaz'
+              : 'student') as 'student' | 'ustaz',
+            unreadForUstaz: Boolean(data.unreadForUstaz),
+            unreadForStudent: Boolean(data.unreadForStudent),
+            updatedAtMs: toMillis(data.updatedAt),
+          };
+        })
+        .sort((a, b) => b.updatedAtMs - a.updatedAtMs);
+      onData(threads);
+    },
+    (err) => {
+      if (isPermissionDeniedError(err)) {
+        try {
+          handleFirestoreError(err, OperationType.LIST, path);
+        } catch (wrapped) {
+          onError(wrapped instanceof Error ? wrapped : new Error(String(wrapped)));
+        }
+        return;
+      }
+      onError(err);
+    }
+  );
+}
+
 export function subscribeAllStudentThreads(
   onData: (threads: StudentThreadSummary[]) => void,
   onError: (err: Error) => void
@@ -1472,8 +1734,11 @@ export function subscribeAllStudentThreads(
       const threads: StudentThreadSummary[] = snap.docs.map((d) => {
         const data = d.data();
         return {
+          threadId: d.id,
           studentUid: String(data.studentUid || d.id),
           studentName: String(data.studentName || 'Ученик'),
+          ustazName: DEFAULT_USTAZ_NAME,
+          recipientStaffKey: normalizeStaffBaseName(DEFAULT_USTAZ_NAME),
           lastMessagePreview: String(data.lastMessagePreview || ''),
           lastSenderRole: data.lastSenderRole === 'ustaz' ? 'ustaz' : 'student',
           unreadForUstaz: Boolean(data.unreadForUstaz),
