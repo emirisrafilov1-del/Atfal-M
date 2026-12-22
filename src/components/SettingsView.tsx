@@ -21,6 +21,7 @@ import {
   Upload,
   Video,
 } from 'lucide-react';
+import { NotificationSettingsCard } from './NotificationCenterUI';
 import {
   AnimationIntensity,
   APP_THEMES,
@@ -1361,6 +1362,8 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                 </button>
               </div>
             </div>
+
+            <NotificationSettingsCard />
           </motion.div>
         )}
 

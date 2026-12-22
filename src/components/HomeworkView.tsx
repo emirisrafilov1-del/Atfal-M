@@ -1,5 +1,6 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
+import { sendAppNotification } from '../utils/notifications';
 import {
   BookOpen,
   Check,
@@ -7,6 +8,7 @@ import {
   ChevronUp,
   Clock,
   Coffee,
+  Copy,
   HelpCircle,
   Minus,
   Pause,
@@ -14,6 +16,7 @@ import {
   Play,
   Plus,
   RotateCcw,
+  Send,
   SlidersHorizontal,
   Sparkles,
   Trash2,
@@ -33,10 +36,17 @@ import {
 } from '../data/schoolData';
 import { AppHelpModal } from './AppHelpModal';
 import { PosterFrame, PosterHeroHeader } from './PosterHeader';
+import { TelegramImportModal } from './TelegramImportModal';
+import { copyTextSafely } from '../utils/clipboard';
 
 interface HomeworkViewProps {
   homework: HomeworkItem[];
   onAddHomework: (item: Omit<HomeworkItem, 'id' | 'createdAt' | 'completed'>) => void;
+  onAddHomeworkBatch?: (
+    items: Array<Omit<HomeworkItem, 'id' | 'createdAt' | 'completed'>>
+  ) => void;
+  onApplySubjectLink?: (subjectName: string, url: string) => void;
+  onAddCustomLink?: (title: string, url: string) => void;
   onEditHomework: (
     id: string,
     patch: Partial<Omit<HomeworkItem, 'id' | 'createdAt'>>
@@ -63,6 +73,9 @@ const PRIORITY_LABELS: Record<HomeworkPriority, { text: string; cls: string }> =
 export const HomeworkView: React.FC<HomeworkViewProps> = ({
   homework,
   onAddHomework,
+  onAddHomeworkBatch,
+  onApplySubjectLink,
+  onAddCustomLink,
   onEditHomework,
   onToggleHomework,
   onDeleteHomework,
@@ -94,12 +107,26 @@ export const HomeworkView: React.FC<HomeworkViewProps> = ({
   const [category, setCategory] = useState('Упражнение');
   const [showExtraFields, setShowExtraFields] = useState(false);
   const [showHelpModal, setShowHelpModal] = useState(false);
+  const [showTelegramImport, setShowTelegramImport] = useState(false);
 
   const [editingId, setEditingId] = useState<string | null>(null);
   const [editTitle, setEditTitle] = useState('');
   const [editSubject, setEditSubject] = useState('');
   const [editPriority, setEditPriority] = useState<HomeworkPriority>('normal');
   const [editDueDate, setEditDueDate] = useState('');
+  const [copiedHwId, setCopiedHwId] = useState<string | null>(null);
+
+  const handleCopyHomework = async (item: HomeworkItem) => {
+    const due = item.dueDate ? ` (до ${item.dueDate})` : '';
+    const formatted = `${item.subject}${due}: ${item.title}`;
+    const ok = await copyTextSafely(formatted);
+    if (ok) {
+      setCopiedHwId(item.id);
+      window.setTimeout(() => {
+        setCopiedHwId((prev) => (prev === item.id ? null : prev));
+      }, 1500);
+    }
+  };
 
   const [filterStatus, setFilterStatus] = useState<'all' | 'active' | 'done'>('all');
   const [filterSubject, setFilterSubject] = useState<string>('all');
@@ -110,6 +137,7 @@ export const HomeworkView: React.FC<HomeworkViewProps> = ({
   const [timerMinutesPreset, setTimerMinutesPreset] = useState(defaultTimerMins);
   const [secondsLeft, setSecondsLeft] = useState(defaultTimerMins * 60);
   const [isTimerRunning, setIsTimerRunning] = useState(false);
+  const wasTimerRunningRef = useRef(false);
 
   useEffect(() => {
     if (!isTimerRunning && timerMode === 'study') {
@@ -117,6 +145,30 @@ export const HomeworkView: React.FC<HomeworkViewProps> = ({
       setSecondsLeft(defaultTimerMins * 60);
     }
   }, [defaultTimerMins, isTimerRunning, timerMode]);
+
+  useEffect(() => {
+    if (isTimerRunning) {
+      wasTimerRunningRef.current = true;
+    } else if (wasTimerRunningRef.current && secondsLeft === 0) {
+      wasTimerRunningRef.current = false;
+      sendAppNotification({
+        category: 'homeworkTimer',
+        title:
+          timerMode === 'study'
+            ? 'Время учёбы вышло — пора на перемену!'
+            : 'Перемена окончена — возвращаемся к урокам!',
+        body:
+          timerMode === 'study'
+            ? 'Отличная работа! Сделай небольшой перерыв и отдохни.'
+            : 'Отдохнул? Продолжаем выполнять задания с новыми силами.',
+        targetTab: 'homework',
+        dedupeKey: `timer-done-${timerMode}`,
+        dedupeWindowMs: 5000,
+      });
+    } else if (!isTimerRunning) {
+      wasTimerRunningRef.current = false;
+    }
+  }, [isTimerRunning, secondsLeft, timerMode]);
 
   useEffect(() => {
     if (!isTimerRunning) return;
@@ -357,7 +409,7 @@ export const HomeworkView: React.FC<HomeworkViewProps> = ({
                   )}
                 </div>
                 <p
-                  className={`mt-1.5 text-sm font-medium ${
+                  className={`allow-select mt-1.5 text-sm font-medium break-words ${
                     item.completed
                       ? 'line-through text-[#64748B] dark:text-slate-500'
                       : 'text-[#0E2954] dark:text-white'
@@ -368,7 +420,26 @@ export const HomeworkView: React.FC<HomeworkViewProps> = ({
               </div>
             </div>
 
-            <div className="flex items-center gap-1 shrink-0">
+            <div className="flex items-center gap-0.5 shrink-0">
+              <motion.button
+                type="button"
+                whileHover={shouldAnimate ? { scale: 1.08 } : undefined}
+                whileTap={shouldAnimate ? { scale: 0.9 } : undefined}
+                onClick={() => void handleCopyHomework(item)}
+                className={`p-2 rounded-xl transition-colors cursor-pointer ${
+                  copiedHwId === item.id
+                    ? 'text-emerald-600 bg-emerald-50 dark:bg-emerald-950/40'
+                    : 'text-[#94A3B8] hover:text-[#1D4ED8] hover:bg-[#E5F6FE] dark:hover:bg-slate-800'
+                }`}
+                aria-label="Скопировать задание"
+                title={copiedHwId === item.id ? 'Скопировано!' : 'Скопировать'}
+              >
+                {copiedHwId === item.id ? (
+                  <Check className="w-4 h-4" />
+                ) : (
+                  <Copy className="w-4 h-4" />
+                )}
+              </motion.button>
               <motion.button
                 type="button"
                 whileHover={shouldAnimate ? { scale: 1.08 } : undefined}
@@ -442,6 +513,14 @@ export const HomeworkView: React.FC<HomeworkViewProps> = ({
               </div>
 
               <div className="flex flex-wrap items-center gap-2 shrink-0 self-start">
+                <button
+                  type="button"
+                  onClick={() => setShowTelegramImport(true)}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-extrabold text-white bg-[#0088CC] border-2 border-[#0E2954] rounded-xl hover:brightness-105 cursor-pointer whitespace-nowrap shadow-2xs"
+                >
+                  <Send className="w-3.5 h-3.5" />
+                  Из Telegram
+                </button>
                 <button
                   type="button"
                   onClick={() => setShowHelpModal(true)}
@@ -974,6 +1053,18 @@ export const HomeworkView: React.FC<HomeworkViewProps> = ({
         isOpen={showHelpModal}
         onClose={() => setShowHelpModal(false)}
         initialSection="homework"
+      />
+      <TelegramImportModal
+        isOpen={showTelegramImport}
+        onClose={() => setShowTelegramImport(false)}
+        onAddHomeworkBatch={
+          onAddHomeworkBatch ||
+          ((items) => items.forEach((item) => onAddHomework(item)))
+        }
+        onApplySubjectLink={onApplySubjectLink}
+        onAddCustomLink={onAddCustomLink}
+        subjectColors={subjectColors}
+        frameColorHex={frameColorHex}
       />
     </div>
   );

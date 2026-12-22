@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
+import { sendAppNotification } from '../utils/notifications';
 import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
 import {
   AlertTriangle,
@@ -162,6 +163,11 @@ import {
   pickSupportedAudioMimeType,
   VoiceBubblePlayer,
 } from './VoiceChatControls';
+import {
+  copyTextSafely,
+  formatPlainQuote,
+  formatQuoteBlock,
+} from '../utils/clipboard';
 
 export type ChatNavTab =
   | 'schedule'
@@ -593,6 +599,7 @@ type ParsedRichCard =
       tone: 'important' | 'question' | 'idea' | 'pin' | 'quote';
       label: string;
       body: string;
+      trailingText?: string;
     }
   | {
       kind: 'spoiler';
@@ -723,17 +730,55 @@ function parseRichCard(body: string): ParsedRichCard | null {
     };
   }
 
-  // 7. Styled callouts & quotes
+  // 7. Styled callouts & quotes (quotes cleanly separate trailing reply text!)
+  const quoteMatch = trimmed.match(/^❝\s*Цитата:\s*([\s\S]+)$/i);
+  if (quoteMatch && quoteMatch[1].trim()) {
+    const rest = quoteMatch[1].trim();
+    // Case A: ❝ Цитата: «quoted text» (optional — Author) + newline + user reply text
+    const guillemetSplit = rest.match(
+      /^(«[\s\S]*?»(?:\s*[—–-]\s*[^\n]+)?)\s*\n+\s*([\s\S]+)$/
+    );
+    if (guillemetSplit && guillemetSplit[1].trim()) {
+      return {
+        kind: 'callout',
+        tone: 'quote',
+        label: 'Цитата',
+        body: guillemetSplit[1].trim(),
+        trailingText: guillemetSplit[2].trim(),
+      };
+    }
+    // Case B: blank-line separated quote block + user reply text
+    const blankLineIdx = rest.indexOf('\n\n');
+    if (blankLineIdx > 0) {
+      const qBody = rest.slice(0, blankLineIdx).trim();
+      const qTrail = rest.slice(blankLineIdx + 2).trim();
+      if (qBody) {
+        return {
+          kind: 'callout',
+          tone: 'quote',
+          label: 'Цитата',
+          body: qBody,
+          trailingText: qTrail || undefined,
+        };
+      }
+    }
+    return {
+      kind: 'callout',
+      tone: 'quote',
+      label: 'Цитата',
+      body: rest,
+    };
+  }
+
   const calloutPatterns: Array<{
     re: RegExp;
-    tone: 'important' | 'question' | 'idea' | 'pin' | 'quote';
+    tone: 'important' | 'question' | 'idea' | 'pin';
     label: string;
   }> = [
     { re: /^❗\s*Важно:\s*([\s\S]+)$/i, tone: 'important', label: 'Важно' },
     { re: /^❓\s*Вопрос:\s*([\s\S]+)$/i, tone: 'question', label: 'Вопрос' },
     { re: /^💡\s*Идея:\s*([\s\S]+)$/i, tone: 'idea', label: 'Идея' },
     { re: /^📌\s*Напоминаю:\s*([\s\S]+)$/i, tone: 'pin', label: 'Напоминаю' },
-    { re: /^❝\s*Цитата:\s*([\s\S]+)$/i, tone: 'quote', label: 'Цитата' },
   ];
   for (const cp of calloutPatterns) {
     const m = trimmed.match(cp.re);
@@ -1530,6 +1575,10 @@ const ChatViewInner: React.FC<ChatViewProps> = ({
 
   // Composer, Photo, Edit, Voice & Modals state
   const [replyTarget, setReplyTarget] = useState<ReplyTarget | null>(null);
+  const [quoteTarget, setQuoteTarget] = useState<{
+    text: string;
+    author: string;
+  } | null>(null);
   const [editingTarget, setEditingTarget] = useState<EditingTarget | null>(
     null
   );
@@ -1540,6 +1589,8 @@ const ChatViewInner: React.FC<ChatViewProps> = ({
   const cameraInputRef = useRef<HTMLInputElement | null>(null);
 
   const [copiedMsgId, setCopiedMsgId] = useState<string | null>(null);
+  const [chatToast, setChatToast] = useState<string | null>(null);
+  const chatToastTimerRef = useRef<number | null>(null);
   const [activeTouchMsgId, setActiveTouchMsgId] = useState<string | null>(null);
   const [sendBurstKey, setSendBurstKey] = useState(0);
   const [reactionBursts, setReactionBursts] = useState<ReactionBurstItem[]>([]);
@@ -1850,22 +1901,82 @@ const ChatViewInner: React.FC<ChatViewProps> = ({
     }
   }, []);
 
+  // Track seen message IDs so notifications only fire for genuinely NEW incoming messages
+  const seenGeneralIdsRef = useRef<Set<string> | null>(null);
+  const seenBroadcastIdsRef = useRef<Set<string> | null>(null);
+
   // Subscribe to General Chat & Broadcasts immediately on authReady
   useEffect(() => {
     if (!authReady) return;
     const unsubGeneral = subscribeGeneralMessages(
-      setGeneralMessages,
+      (messages) => {
+        setGeneralMessages(messages);
+        if (seenGeneralIdsRef.current === null) {
+          seenGeneralIdsRef.current = new Set(messages.map((m) => m.id));
+          return;
+        }
+        const seen = seenGeneralIdsRef.current;
+        for (const msg of messages) {
+          if (!seen.has(msg.id)) {
+            seen.add(msg.id);
+            if (currentUid && msg.senderUid === currentUid) continue;
+            const preview = msg.text
+              ? msg.text
+              : msg.imageDataUrl
+                ? 'Фотография'
+                : msg.audioDataUrl
+                  ? 'Голосовое сообщение'
+                  : 'Новое сообщение';
+            sendAppNotification({
+              category: 'chatMessages',
+              title: `Чат 5М · ${msg.senderName || 'Участник'}`,
+              body: preview,
+              targetTab: 'chat',
+              dedupeKey: `chat-gen-${msg.id}`,
+              dedupeWindowMs: 120_000,
+            });
+          }
+        }
+      },
       handleSubscribeError
     );
     const unsubBroadcast = subscribeBroadcasts(
-      setBroadcasts,
+      (items) => {
+        setBroadcasts(items);
+        if (seenBroadcastIdsRef.current === null) {
+          seenBroadcastIdsRef.current = new Set(items.map((m) => m.id));
+          return;
+        }
+        const seen = seenBroadcastIdsRef.current;
+        for (const msg of items) {
+          if (!seen.has(msg.id)) {
+            seen.add(msg.id);
+            if (currentUid && msg.senderUid === currentUid) continue;
+            const preview = msg.text
+              ? msg.text
+              : msg.imageDataUrl
+                ? 'Новое фото-объявление'
+                : msg.audioDataUrl
+                  ? 'Голосовое объявление'
+                  : 'Новое объявление';
+            sendAppNotification({
+              category: 'broadcasts',
+              title: `Объявление · ${msg.senderName || 'Устаз'}`,
+              body: preview,
+              targetTab: 'chat',
+              dedupeKey: `chat-bc-${msg.id}`,
+              dedupeWindowMs: 120_000,
+            });
+          }
+        }
+      },
       handleSubscribeError
     );
     return () => {
       unsubGeneral();
       unsubBroadcast();
     };
-  }, [authReady, handleSubscribeError]);
+  }, [authReady, handleSubscribeError, currentUid]);
 
   // Subscribe to ONLY THIS staff member's private threads + logged-in student accounts
   useEffect(() => {
@@ -2403,8 +2514,16 @@ const ChatViewInner: React.FC<ChatViewProps> = ({
   const formatOutboundText = useCallback(
     (rawText: string, hasVoice: boolean, hasImage: boolean): string => {
       const cleanBody = rawText.trim();
+      const quoteBlock = quoteTarget
+        ? formatQuoteBlock(quoteTarget.text, quoteTarget.author)
+        : '';
+      const withQuote = quoteBlock
+        ? cleanBody
+          ? `${quoteBlock}\n\n${cleanBody}`
+          : quoteBlock
+        : cleanBody;
       if (!replyTarget) {
-        return cleanBody.slice(0, MAX_CHAT_TEXT_LENGTH);
+        return withQuote.slice(0, MAX_CHAT_TEXT_LENGTH);
       }
       const prefix = `↩ ${replyTarget.senderName.slice(0, 48)}: «${replyTarget.snippet.slice(0, 90)}»\n`;
       const fallbackTag = hasVoice
@@ -2412,10 +2531,10 @@ const ChatViewInner: React.FC<ChatViewProps> = ({
         : hasImage
           ? 'Фото'
           : '';
-      const finalBody = cleanBody || fallbackTag;
+      const finalBody = withQuote || fallbackTag;
       return `${prefix}${finalBody}`.slice(0, MAX_CHAT_TEXT_LENGTH);
     },
-    [replyTarget]
+    [replyTarget, quoteTarget]
   );
 
   const sendPayload = useCallback(
@@ -2484,7 +2603,7 @@ const ChatViewInner: React.FC<ChatViewProps> = ({
       }
 
       const trimmed = textValue.trim();
-      if (!trimmed && !voicePayload && !imagePayload) return;
+      if (!trimmed && !voicePayload && !imagePayload && !quoteTarget) return;
 
       const composedText = formatOutboundText(
         trimmed,
@@ -2570,6 +2689,7 @@ const ChatViewInner: React.FC<ChatViewProps> = ({
         setPendingVoice(null);
         setPendingImage(null);
         setReplyTarget(null);
+        setQuoteTarget(null);
         setShowEmojiPicker(false);
         forceScrollBottomRef.current = true;
       } catch (err) {
@@ -2599,6 +2719,7 @@ const ChatViewInner: React.FC<ChatViewProps> = ({
       selectedUstazRecipient,
       enableSound,
       setDraftText,
+      quoteTarget,
     ]
   );
 
@@ -2802,19 +2923,103 @@ const ChatViewInner: React.FC<ChatViewProps> = ({
     }
   };
 
-  const handleCopyText = async (msgId: string, rawText: string) => {
+  const showChatToast = useCallback((label: string) => {
+    setChatToast(label);
+    if (chatToastTimerRef.current !== null) {
+      window.clearTimeout(chatToastTimerRef.current);
+    }
+    chatToastTimerRef.current = window.setTimeout(() => {
+      setChatToast(null);
+      chatToastTimerRef.current = null;
+    }, 1800);
+  }, []);
+
+  useEffect(
+    () => () => {
+      if (chatToastTimerRef.current !== null) {
+        window.clearTimeout(chatToastTimerRef.current);
+      }
+    },
+    []
+  );
+
+  const handleCopyText = async (
+    msgId: string,
+    rawText: string,
+    customText?: string
+  ) => {
     const { body } = parseReplyQuotedText(rawText);
-    const toCopy = body || rawText;
+    const toCopy = (customText ?? (body || rawText)).trim();
     if (!toCopy) return;
-    try {
-      await navigator.clipboard.writeText(toCopy);
+    const ok = await copyTextSafely(toCopy);
+    if (ok) {
       setCopiedMsgId(msgId);
+      showChatToast(customText ? 'Фрагмент скопирован' : 'Скопировано');
       window.setTimeout(() => {
         setCopiedMsgId((prev) => (prev === msgId ? null : prev));
       }, 1500);
-    } catch {
-      // Ignore clipboard failure
+    } else {
+      showChatToast('Не удалось скопировать');
     }
+  };
+
+  const handleCopyQuote = async (
+    text: string,
+    author: string,
+    dateLabel?: string
+  ) => {
+    const formatted = formatPlainQuote(text, author, dateLabel);
+    if (!formatted) return;
+    const ok = await copyTextSafely(formatted);
+    showChatToast(ok ? 'Цитата скопирована' : 'Не удалось скопировать');
+  };
+
+  const handleQuoteInsert = (quotedText: string, author: string) => {
+    if (!isLoggedIn) {
+      openLoginModal('student');
+      return;
+    }
+    const clean = quotedText.trim();
+    if (!clean) return;
+    setEditingTarget(null);
+    setReplyTarget(null);
+    setQuoteTarget({ text: clean, author: author.trim() });
+    showChatToast('Цитата прикреплена — напиши сообщение ниже');
+    window.requestAnimationFrame(() => textareaRef.current?.focus());
+  };
+
+  const handleInsertDraft = (text: string) => {
+    if (!isLoggedIn) {
+      openLoginModal('student');
+      return;
+    }
+    const clean = text.trim();
+    if (!clean) return;
+    setDraftText((prev) => (prev.trim() ? `${prev.trim()}\n${clean}` : clean));
+    showChatToast('Вставлено в поле ввода');
+    window.requestAnimationFrame(() => textareaRef.current?.focus());
+  };
+
+  const handleShareMessage = async (text: string, author: string) => {
+    const shareText = formatPlainQuote(text, author);
+    try {
+      if (typeof navigator.share === 'function') {
+        await navigator.share({ title: `Атфаль 5М — ${author}`, text: shareText });
+        return;
+      }
+    } catch (err) {
+      if (err instanceof DOMException && err.name === 'AbortError') return;
+    }
+    const ok = await copyTextSafely(shareText);
+    showChatToast(ok ? 'Скопировано для отправки' : 'Не удалось поделиться');
+  };
+
+  const handleSearchSimilar = (query: string) => {
+    const q = query.trim();
+    if (!q) return;
+    setShowInChatSearch(true);
+    setInChatSearchQuery(q);
+    setActiveSearchMatchIdx(0);
   };
 
   const handleStartReply = (
@@ -2822,22 +3027,24 @@ const ChatViewInner: React.FC<ChatViewProps> = ({
     senderName: string,
     text: string,
     hasAudio: boolean,
-    hasImage = false
+    hasImage = false,
+    customSnippet?: string
   ) => {
     if (!isLoggedIn) {
       openLoginModal('student');
       return;
     }
     const { body } = parseReplyQuotedText(text);
-    const clean = (body || '').replace(/\s+/g, ' ').trim();
+    const clean = (customSnippet || body || '').replace(/\s+/g, ' ').trim();
     const snippet = clean
-      ? clean.slice(0, 80)
+      ? clean.slice(0, 90)
       : hasImage
         ? 'Фото'
         : hasAudio
           ? 'Голосовое сообщение'
           : 'Сообщение';
     setEditingTarget(null);
+    setQuoteTarget(null);
     setReplyTarget({ id, senderName, snippet });
     setActiveTouchMsgId(null);
     window.requestAnimationFrame(() => textareaRef.current?.focus());
@@ -2852,6 +3059,7 @@ const ChatViewInner: React.FC<ChatViewProps> = ({
   ) => {
     if (!isLoggedIn) return;
     setReplyTarget(null);
+    setQuoteTarget(null);
     setPendingVoice(null);
     setPendingImage(null);
     setEditingTarget({
@@ -3547,13 +3755,13 @@ const ChatViewInner: React.FC<ChatViewProps> = ({
     const joined = selectedPayloads
       .map((m) => `${m.senderName}: ${m.previewText}`)
       .join('\n');
-    try {
-      navigator.clipboard?.writeText(joined);
-    } catch {
-      // Ignore clipboard failures
-    }
+    void copyTextSafely(joined).then((ok) => {
+      showChatToast(
+        ok ? `Скопировано сообщений: ${selectedPayloads.length}` : 'Не удалось скопировать'
+      );
+    });
     exitSelectionMode();
-  }, [selectedPayloads, exitSelectionMode]);
+  }, [selectedPayloads, exitSelectionMode, showChatToast]);
 
   const handleBulkBookmark = useCallback(() => {
     for (const m of selectedPayloads) {
@@ -3699,7 +3907,7 @@ const ChatViewInner: React.FC<ChatViewProps> = ({
 
   const hasSendableContent = editingTarget
     ? Boolean(draftText.trim() || editingTarget.hasMedia)
-    : Boolean(draftText.trim() || pendingVoice || pendingImage);
+    : Boolean(draftText.trim() || pendingVoice || pendingImage || quoteTarget);
 
   const lastGeneral = generalMessages[generalMessages.length - 1];
   const lastBroadcast = broadcasts[broadcasts.length - 1];
@@ -4211,20 +4419,27 @@ const ChatViewInner: React.FC<ChatViewProps> = ({
     }[card.tone];
 
     return (
-      <div
-        className={`w-full min-w-[180px] rounded-xl border border-l-4 px-3 py-2 ${calloutStyles.wrap}`}
-      >
+      <div className="space-y-2">
         <div
-          className={`inline-flex items-center gap-1 text-[10px] font-black uppercase tracking-wider mb-1 ${calloutStyles.badge}`}
+          className={`w-full min-w-[180px] rounded-xl border border-l-4 px-3 py-2 ${calloutStyles.wrap}`}
         >
-          {calloutStyles.icon}
-          {card.label}
+          <div
+            className={`inline-flex items-center gap-1 text-[10px] font-black uppercase tracking-wider mb-1 ${calloutStyles.badge}`}
+          >
+            {calloutStyles.icon}
+            {card.label}
+          </div>
+          <p
+            className={`text-[13.5px] whitespace-pre-wrap break-words leading-[1.45] ${calloutStyles.bodyCls}`}
+          >
+            {renderHighlightedText(card.body, inChatSearchQuery)}
+          </p>
         </div>
-        <p
-          className={`text-[13.5px] whitespace-pre-wrap break-words leading-[1.45] ${calloutStyles.bodyCls}`}
-        >
-          {renderHighlightedText(card.body, inChatSearchQuery)}
-        </p>
+        {card.trailingText && (
+          <p className="text-[14px] whitespace-pre-wrap break-words leading-[1.45]">
+            {renderHighlightedText(card.trailingText, inChatSearchQuery)}
+          </p>
+        )}
       </div>
     );
   };
@@ -4824,6 +5039,7 @@ const ChatViewInner: React.FC<ChatViewProps> = ({
                           { id: 'study', label: 'Уроки' },
                           { id: 'praise', label: 'Похвала' },
                           { id: 'subject', label: 'Предметы' },
+                          { id: 'flowers', label: 'Цветы' },
                         ] as const
                       ).map((cat) => (
                         <button
@@ -4840,7 +5056,7 @@ const ChatViewInner: React.FC<ChatViewProps> = ({
                         </button>
                       ))}
                     </div>
-                    <div className="p-2 grid grid-cols-3 gap-1.5 overflow-y-auto overscroll-y-contain flex-1">
+                    <div className="p-2.5 grid grid-cols-3 gap-2 overflow-y-auto overscroll-y-contain flex-1">
                       {SCHOOL_STICKERS.filter(
                         (s) =>
                           stickerCategoryFilter === 'all' ||
@@ -4855,7 +5071,7 @@ const ChatViewInner: React.FC<ChatViewProps> = ({
                           }}
                           title={stk.label.replace(/\n/g, ' ')}
                           aria-label={`Отправить стикер: ${stk.label.replace(/\n/g, ' ')}`}
-                          className="aspect-square p-0.5 rounded-2xl hover:bg-[#E5F6FE]/80 dark:hover:bg-slate-800 transition-transform active:scale-90 sm:hover:scale-105 cursor-pointer flex items-center justify-center"
+                          className="aspect-square p-1.5 rounded-2xl bg-white/75 dark:bg-slate-800/75 hover:bg-[#E5F6FE] dark:hover:bg-slate-700/80 border border-transparent hover:border-[#1D4ED8]/25 transition-transform active:scale-90 sm:hover:scale-105 cursor-pointer flex items-center justify-center"
                         >
                           <SchoolStickerSvg stickerId={stk.id} size="picker" />
                         </button>
@@ -5995,6 +6211,41 @@ const ChatViewInner: React.FC<ChatViewProps> = ({
                   type="button"
                   aria-label="Отменить ответ"
                   onClick={() => setReplyTarget(null)}
+                  className="p-1 text-slate-500 hover:text-[#0E2954] dark:hover:text-white cursor-pointer shrink-0"
+                >
+                  <X className="w-3.5 h-3.5" />
+                </button>
+              </div>
+            </motion.div>
+          )}
+        </AnimatePresence>
+
+        {/* Separate Quote Attachment Preview (typed text goes separately below!) */}
+        <AnimatePresence>
+          {quoteTarget && !editingTarget && (
+            <motion.div
+              initial={shouldAnimate ? { opacity: 0, height: 0 } : false}
+              animate={{ opacity: 1, height: 'auto' }}
+              exit={shouldAnimate ? { opacity: 0, height: 0 } : undefined}
+              transition={{ duration: 0.16 }}
+              className="overflow-hidden"
+            >
+              <div className="flex items-center justify-between gap-2 px-3 py-1.5 rounded-xl bg-amber-50/95 dark:bg-slate-800 border-2 border-amber-300/70 dark:border-amber-500/40 text-xs">
+                <div className="flex items-center gap-2 min-w-0">
+                  <Quote className="w-3.5 h-3.5 text-[#D97706] dark:text-amber-400 shrink-0" />
+                  <div className="min-w-0">
+                    <div className="font-extrabold text-[#B45309] dark:text-amber-300 text-[11px] truncate">
+                      Цитата{quoteTarget.author ? `: ${quoteTarget.author}` : ''}
+                    </div>
+                    <div className="text-[#475569] dark:text-slate-300 italic truncate text-[11.5px]">
+                      «{quoteTarget.text}»
+                    </div>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  aria-label="Убрать цитату"
+                  onClick={() => setQuoteTarget(null)}
                   className="p-1 text-slate-500 hover:text-[#0E2954] dark:hover:text-white cursor-pointer shrink-0"
                 >
                   <X className="w-3.5 h-3.5" />
@@ -7663,9 +7914,9 @@ const ChatViewInner: React.FC<ChatViewProps> = ({
                   setShowEmojiPicker(false);
                   setShowAttachMenu(false);
                 }}
-                className="relative z-10 h-full overflow-y-auto overscroll-y-contain px-4 sm:px-8 pt-6 pb-8"
+                className="relative z-10 h-full overflow-y-auto overflow-x-hidden overscroll-y-contain touch-pan-y px-4 sm:px-8 pt-6 pb-8"
               >
-                <div className="max-w-4xl mx-auto w-full min-h-full flex flex-col">
+                <div className="max-w-4xl mx-auto w-full min-h-full flex flex-col overflow-x-clip">
                 {activeFeedMessages.length === 0 ? (
                   <motion.div
                     initial={shouldAnimate ? { opacity: 0, scale: 0.94 } : false}
@@ -9510,15 +9761,31 @@ const ChatViewInner: React.FC<ChatViewProps> = ({
         onReact={(em) => {
           if (ctxMenuMsg) toggleReaction(ctxMenuMsg.id, em);
         }}
-        onReply={() => {
+        onReply={(customSnippet) => {
           if (!ctxMenuMsg) return;
           handleStartReply(
             ctxMenuMsg.id,
             ctxMenuMsg.senderName,
             ctxMenuMsg.text,
             Boolean(ctxMenuMsg.audioDataUrl),
-            Boolean(ctxMenuMsg.imageDataUrl)
+            Boolean(ctxMenuMsg.imageDataUrl),
+            customSnippet
           );
+        }}
+        onQuoteInsert={(quotedText, author) => {
+          handleQuoteInsert(quotedText, author);
+        }}
+        onInsertDraft={(text) => {
+          handleInsertDraft(text);
+        }}
+        onCopyQuote={(text, author, dateLabel) => {
+          void handleCopyQuote(text, author, dateLabel);
+        }}
+        onShare={(text, author) => {
+          void handleShareMessage(text, author);
+        }}
+        onSearchSimilar={(query) => {
+          handleSearchSimilar(query);
         }}
         onEdit={() => {
           if (!ctxMenuMsg) return;
@@ -9551,8 +9818,10 @@ const ChatViewInner: React.FC<ChatViewProps> = ({
         onToggleBookmark={() => {
           if (ctxMenuMsg) toggleBookmark(ctxMenuMsg.id);
         }}
-        onCopy={() => {
-          if (ctxMenuMsg) handleCopyText(ctxMenuMsg.id, ctxMenuMsg.text);
+        onCopy={(customText) => {
+          if (ctxMenuMsg) {
+            void handleCopyText(ctxMenuMsg.id, ctxMenuMsg.text, customText);
+          }
         }}
         onSpeak={() => {
           if (ctxMenuMsg) speakMessageText(ctxMenuMsg.text);
@@ -9569,6 +9838,21 @@ const ChatViewInner: React.FC<ChatViewProps> = ({
           );
         }}
       />
+      {/* Subtle Copy / Quote Confirmation Toast */}
+      <AnimatePresence>
+        {chatToast && (
+          <motion.div
+            key="chat-toast"
+            initial={{ opacity: 0, y: 16, scale: 0.94 }}
+            animate={{ opacity: 1, y: 0, scale: 1 }}
+            exit={{ opacity: 0, y: 12, scale: 0.94 }}
+            transition={{ duration: 0.16 }}
+            className="pointer-events-none fixed bottom-24 left-1/2 -translate-x-1/2 z-[150] px-4 py-2 rounded-full bg-[#0E2954] dark:bg-slate-800 text-[#FFE135] border-2 border-[#FFE135]/70 shadow-2xl text-xs font-extrabold whitespace-nowrap"
+          >
+            {chatToast}
+          </motion.div>
+        )}
+      </AnimatePresence>
       {/* Forward Message Picker Modal */}
       <ForwardMessageModal
         messagesCount={forwardQueue.length}

@@ -1,0 +1,311 @@
+export type NotificationCategory =
+  | 'lessonStart'
+  | 'lessonSoon'
+  | 'chatMessages'
+  | 'broadcasts'
+  | 'homeworkTimer'
+  | 'homeworkDeadlines'
+  | 'telegramSync'
+  | 'studyQuiz';
+
+export type NotificationTargetTab =
+  | 'schedule'
+  | 'homework'
+  | 'gradebook'
+  | 'study'
+  | 'leaderboard'
+  | 'chat'
+  | 'settings';
+
+export interface NotificationPrefs {
+  enabled: boolean;
+  soundEnabled: boolean;
+  lessonStart: boolean;
+  lessonSoon: boolean;
+  chatMessages: boolean;
+  broadcasts: boolean;
+  homeworkTimer: boolean;
+  homeworkDeadlines: boolean;
+  telegramSync: boolean;
+  studyQuiz: boolean;
+}
+
+export interface InAppNotificationToast {
+  id: string;
+  category: NotificationCategory;
+  title: string;
+  body: string;
+  targetTab?: NotificationTargetTab;
+  createdAt: number;
+}
+
+declare global {
+  interface Window {
+    webpushr?: (...args: unknown[]) => void;
+  }
+}
+
+const PREFS_STORAGE_KEY = 'atfal_5m_notifications_prefs_v1';
+const SENT_KEYS_STORAGE_KEY = 'atfal_5m_notifications_sent_v1';
+
+export const DEFAULT_NOTIFICATION_PREFS: NotificationPrefs = {
+  enabled: true,
+  soundEnabled: true,
+  lessonStart: true,
+  lessonSoon: true,
+  chatMessages: true,
+  broadcasts: true,
+  homeworkTimer: true,
+  homeworkDeadlines: true,
+  telegramSync: true,
+  studyQuiz: true,
+};
+
+const toastListeners = new Set<(toast: InAppNotificationToast) => void>();
+const prefsListeners = new Set<(prefs: NotificationPrefs) => void>();
+const recentDedupeKeys = new Map<string, number>();
+
+export function loadNotificationPrefs(): NotificationPrefs {
+  try {
+    const raw = localStorage.getItem(PREFS_STORAGE_KEY);
+    if (!raw) return { ...DEFAULT_NOTIFICATION_PREFS };
+    const parsed = JSON.parse(raw) as Partial<NotificationPrefs>;
+    return {
+      ...DEFAULT_NOTIFICATION_PREFS,
+      ...parsed,
+    };
+  } catch {
+    return { ...DEFAULT_NOTIFICATION_PREFS };
+  }
+}
+
+export function saveNotificationPrefs(patch: Partial<NotificationPrefs>): NotificationPrefs {
+  const next: NotificationPrefs = {
+    ...loadNotificationPrefs(),
+    ...patch,
+  };
+  try {
+    localStorage.setItem(PREFS_STORAGE_KEY, JSON.stringify(next));
+  } catch {
+    // Ignore storage errors
+  }
+  for (const listener of prefsListeners) {
+    listener(next);
+  }
+  return next;
+}
+
+export function subscribeNotificationPrefs(
+  listener: (prefs: NotificationPrefs) => void
+): () => void {
+  prefsListeners.add(listener);
+  return () => {
+    prefsListeners.delete(listener);
+  };
+}
+
+export function subscribeNotificationToasts(
+  listener: (toast: InAppNotificationToast) => void
+): () => void {
+  toastListeners.add(listener);
+  return () => {
+    toastListeners.delete(listener);
+  };
+}
+
+export function getBrowserNotificationPermission(): NotificationPermission | 'unsupported' {
+  if (typeof window === 'undefined' || !('Notification' in window)) {
+    return 'unsupported';
+  }
+  return Notification.permission;
+}
+
+export async function requestAppNotificationPermission(): Promise<NotificationPermission | 'unsupported'> {
+  if (typeof window === 'undefined' || !('Notification' in window)) {
+    return 'unsupported';
+  }
+  try {
+    const result = await Notification.requestPermission();
+    // Sync with Webpushr if loaded
+    if (result === 'granted' && typeof window.webpushr === 'function') {
+      try {
+        window.webpushr('attributes', {
+          class: '5M',
+          app: 'Atfal School',
+          notifications: 'enabled',
+        });
+      } catch {
+        // Ignore third-party SDK errors
+      }
+    }
+    return result;
+  } catch {
+    return Notification.permission;
+  }
+}
+
+export function syncWebpushrAttributes(attrs: Record<string, string>): void {
+  if (typeof window === 'undefined' || typeof window.webpushr !== 'function') return;
+  try {
+    window.webpushr('attributes', {
+      class: '5M',
+      ...attrs,
+    });
+  } catch {
+    // Ignore third-party SDK errors
+  }
+}
+
+export function hasSentPersistentNotification(key: string): boolean {
+  try {
+    const raw = localStorage.getItem(SENT_KEYS_STORAGE_KEY);
+    if (!raw) return false;
+    const map = JSON.parse(raw) as Record<string, number>;
+    return Boolean(map[key]);
+  } catch {
+    return false;
+  }
+}
+
+export function markPersistentNotificationSent(key: string): void {
+  try {
+    const raw = localStorage.getItem(SENT_KEYS_STORAGE_KEY);
+    const map = raw ? (JSON.parse(raw) as Record<string, number>) : {};
+    const now = Date.now();
+    // Prune entries older than 3 days
+    for (const k of Object.keys(map)) {
+      if (now - map[k] > 3 * 24 * 60 * 60 * 1000) {
+        delete map[k];
+      }
+    }
+    map[key] = now;
+    localStorage.setItem(SENT_KEYS_STORAGE_KEY, JSON.stringify(map));
+  } catch {
+    // Ignore storage errors
+  }
+}
+
+function playSoftNotificationChime(): void {
+  try {
+    const AudioCtx =
+      window.AudioContext ||
+      (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+    if (!AudioCtx) return;
+    const ctx = new AudioCtx();
+    const notes = [659.25, 880]; // E5 -> A5 gentle chime
+    notes.forEach((freq, idx) => {
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = 'sine';
+      osc.frequency.value = freq;
+      const start = ctx.currentTime + idx * 0.14;
+      gain.gain.setValueAtTime(0.0001, start);
+      gain.gain.exponentialRampToValueAtTime(0.08, start + 0.02);
+      gain.gain.exponentialRampToValueAtTime(0.0001, start + 0.35);
+      osc.connect(gain);
+      gain.connect(ctx.destination);
+      osc.start(start);
+      osc.stop(start + 0.38);
+    });
+    window.setTimeout(() => {
+      void ctx.close().catch(() => undefined);
+    }, 900);
+  } catch {
+    // Ignore audio errors (e.g. autoplay policy before gesture)
+  }
+}
+
+export interface SendAppNotificationOptions {
+  category: NotificationCategory;
+  title: string;
+  body: string;
+  targetTab?: NotificationTargetTab;
+  dedupeKey?: string;
+  dedupeWindowMs?: number;
+  persistentOnceKey?: string;
+  forceShow?: boolean;
+}
+
+export function sendAppNotification(opts: SendAppNotificationOptions): boolean {
+  if (typeof window === 'undefined') return false;
+  const prefs = loadNotificationPrefs();
+  if (!opts.forceShow) {
+    if (!prefs.enabled) return false;
+    if (!prefs[opts.category]) return false;
+  }
+
+  if (opts.persistentOnceKey && hasSentPersistentNotification(opts.persistentOnceKey)) {
+    return false;
+  }
+
+  if (opts.dedupeKey) {
+    const now = Date.now();
+    const prev = recentDedupeKeys.get(opts.dedupeKey);
+    const windowMs = opts.dedupeWindowMs ?? 60_000;
+    if (prev && now - prev < windowMs) return false;
+    recentDedupeKeys.set(opts.dedupeKey, now);
+    if (recentDedupeKeys.size > 150) {
+      const firstKey = recentDedupeKeys.keys().next().value;
+      if (firstKey !== undefined) recentDedupeKeys.delete(firstKey);
+    }
+  }
+
+  if (opts.persistentOnceKey) {
+    markPersistentNotificationSent(opts.persistentOnceKey);
+  }
+
+  const safeTitle = opts.title.trim().slice(0, 100);
+  const safeBody = opts.body.trim().slice(0, 220);
+
+  // 1. In-app toast notification
+  const toast: InAppNotificationToast = {
+    id: `nt-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+    category: opts.category,
+    title: safeTitle,
+    body: safeBody,
+    targetTab: opts.targetTab,
+    createdAt: Date.now(),
+  };
+  for (const listener of toastListeners) {
+    listener(toast);
+  }
+
+  // 2. Soft sound chime
+  if (prefs.soundEnabled) {
+    playSoftNotificationChime();
+  }
+
+  // 3. OS / Browser Notification (great when tab is in background or minimized)
+  const shouldFireBrowserNotif =
+    'Notification' in window &&
+    Notification.permission === 'granted' &&
+    (document.hidden || Boolean(opts.forceShow));
+
+  if (shouldFireBrowserNotif) {
+    try {
+      const notifOptions: NotificationOptions = {
+        body: safeBody,
+        icon: '/pwa-192x192.png',
+        badge: '/favicon.png',
+        tag: opts.dedupeKey || opts.category,
+      };
+      if ('serviceWorker' in navigator && navigator.serviceWorker.controller) {
+        void navigator.serviceWorker.ready
+          .then((reg) => reg.showNotification(safeTitle, notifOptions))
+          .catch(() => {
+            new Notification(safeTitle, notifOptions);
+          });
+      } else {
+        const n = new Notification(safeTitle, notifOptions);
+        n.onclick = () => {
+          window.focus();
+          n.close();
+        };
+      }
+    } catch {
+      // Ignore browser notification errors
+    }
+  }
+
+  return true;
+}

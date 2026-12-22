@@ -4,6 +4,7 @@ import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
 import {
   BookOpen,
   CalendarDays,
+  GraduationCap,
   MessageSquare,
   NotebookPen,
   SlidersHorizontal,
@@ -17,7 +18,14 @@ import { OfflineIndicator } from './components/PWAInstallBanner';
 import { ScheduleView } from './components/ScheduleView';
 import { SchoolBackdrop } from './components/SchoolBackdrop';
 import { SettingsView } from './components/SettingsView';
+import { StudyHubView } from './components/StudyHubView';
+import { NotificationToastHost } from './components/NotificationCenterUI';
 import {
+  sendAppNotification,
+  syncWebpushrAttributes,
+} from './utils/notifications';
+import {
+  ALL_DAYS,
   AnimationIntensity,
   APP_THEMES,
   AppSettings,
@@ -41,6 +49,7 @@ type AppTab =
   | 'schedule'
   | 'homework'
   | 'gradebook'
+  | 'study'
   | 'leaderboard'
   | 'chat'
   | 'settings';
@@ -133,6 +142,7 @@ export default function App() {
   const prefersReduced = useReducedMotion();
   const [activeTab, setActiveTab] = useState<AppTab>('schedule');
   const [isInsideOpenChat, setIsInsideOpenChat] = useState(false);
+  const [isInsideBookReader, setIsInsideBookReader] = useState(false);
   const [subjectHint, setSubjectHint] = useState<string | null>(null);
 
   const schedule = INITIAL_SCHEDULE_5M;
@@ -192,6 +202,82 @@ export default function App() {
     }, 15000);
     return () => window.clearInterval(id);
   }, []);
+
+  // Live lesson notifications: 5 minutes before lesson & exact lesson start
+  useEffect(() => {
+    const checkLessonSchedule = () => {
+      const now = new Date();
+      const jsDay = now.getDay();
+      const dayCol = ALL_DAYS.find((d) => d.jsDayIndex === jsDay);
+      if (!dayCol) return;
+      const curMin = now.getHours() * 60 + now.getMinutes();
+      const dateKey = `${now.getFullYear()}-${now.getMonth() + 1}-${now.getDate()}`;
+
+      for (const slot of settings.timeSlots) {
+        const subj = schedule[slot.id]?.[dayCol.key]?.trim();
+        if (!subj) continue;
+        const minsUntil = slot.startMinutes - curMin;
+
+        if (minsUntil === 5) {
+          sendAppNotification({
+            category: 'lessonSoon',
+            title: `Скоро урок: ${subj}`,
+            body: `Начало через 5 мин (${slot.label}). Подготовь тетрадь и открой ссылку.`,
+            targetTab: 'schedule',
+            persistentOnceKey: `lesson-soon:${dateKey}:${slot.id}`,
+          });
+        } else if (curMin >= slot.startMinutes && curMin <= slot.startMinutes + 1) {
+          sendAppNotification({
+            category: 'lessonStart',
+            title: `Урок начался: ${subj}`,
+            body: `Время ${slot.label}. Нажми, чтобы перейти к расписанию и войти на урок.`,
+            targetTab: 'schedule',
+            persistentOnceKey: `lesson-start:${dateKey}:${slot.id}`,
+          });
+        }
+      }
+    };
+
+    checkLessonSchedule();
+    const id = window.setInterval(checkLessonSchedule, 20000);
+    return () => window.clearInterval(id);
+  }, [schedule, settings.timeSlots]);
+
+  // Daily homework due reminder (once per day if tasks are due today or tomorrow)
+  useEffect(() => {
+    if (homework.length === 0) return;
+    const now = new Date();
+    const todayIso = now.toISOString().slice(0, 10);
+    const tomorrow = new Date(now);
+    tomorrow.setDate(now.getDate() + 1);
+    const tomorrowIso = tomorrow.toISOString().slice(0, 10);
+
+    const dueSoon = homework.filter(
+      (h) => !h.completed && (h.dueDate === todayIso || h.dueDate === tomorrowIso)
+    );
+    if (dueSoon.length === 0) return;
+
+    const first = dueSoon[0];
+    sendAppNotification({
+      category: 'homeworkDeadlines',
+      title: `Не забудь ДЗ (${dueSoon.length} шт.)`,
+      body:
+        dueSoon.length === 1
+          ? `${first.subject}: ${first.title}`
+          : `${first.subject}: ${first.title} и ещё ${dueSoon.length - 1} задан.`,
+      targetTab: 'homework',
+      persistentOnceKey: `hw-due:${todayIso}`,
+    });
+  }, [homework]);
+
+  // Sync student identity with Webpushr subscriber attributes when available
+  useEffect(() => {
+    syncWebpushrAttributes({
+      app: 'Atfal School',
+      class: '5M',
+      theme: settings.theme || 'sunny',
+    });
+  }, [settings.theme]);
 
   // Sync dark mode class and immediate canvas background on <html> and <body>
   useEffect(() => {
@@ -329,9 +415,51 @@ export default function App() {
         completed: false,
         createdAt: new Date().toISOString(),
       };
-      saveHomework([newItem, ...homework]);
+      setHomework((prev) => {
+        const next = [newItem, ...prev];
+        try {
+          localStorage.setItem(HOMEWORK_STORAGE_KEY, JSON.stringify(next));
+        } catch {
+          // Ignore storage errors
+        }
+        return next;
+      });
     },
-    [homework, saveHomework]
+    []
+  );
+
+  const handleAddHomeworkBatch = useCallback(
+    (items: Array<Omit<HomeworkItem, 'id' | 'createdAt' | 'completed'>>) => {
+      if (items.length === 0) return;
+      const nowIso = new Date().toISOString();
+      const baseTs = Date.now();
+      const created: HomeworkItem[] = items.map((item, idx) => ({
+        ...item,
+        id: `hw-${baseTs}-${idx}-${Math.random().toString(36).slice(2, 6)}`,
+        completed: false,
+        createdAt: nowIso,
+      }));
+      setHomework((prev) => {
+        const next = [...created, ...prev];
+        try {
+          localStorage.setItem(HOMEWORK_STORAGE_KEY, JSON.stringify(next));
+        } catch {
+          // Ignore storage errors
+        }
+        return next;
+      });
+      sendAppNotification({
+        category: 'telegramSync',
+        title: `Добавлено ДЗ из Telegram: ${created.length} шт.`,
+        body: created
+          .slice(0, 2)
+          .map((item) => `${item.subject}: ${item.title}`)
+          .join(' · '),
+        targetTab: 'homework',
+        dedupeKey: `tg-hw-${baseTs}`,
+      });
+    },
+    []
   );
 
   const handleEditHomework = useCallback(
@@ -452,6 +580,9 @@ export default function App() {
     if (tab !== 'chat') {
       setIsInsideOpenChat(false);
     }
+    if (tab !== 'study') {
+      setIsInsideBookReader(false);
+    }
     window.scrollTo({ top: 0, behavior: 'smooth' });
   }, []);
 
@@ -472,8 +603,8 @@ export default function App() {
         animationIntensity={effectiveIntensity}
       />
 
-      {/* Sticky Top Navigation Bar (hidden on full-screen Chat tab so only bottom tabs remain) */}
-      {!isChatTab && (
+      {/* Sticky Top Navigation Bar (hidden on full-screen Chat tab or inside open book reader) */}
+      {!isChatTab && !(activeTab === 'study' && isInsideBookReader) && (
       <header className="sticky top-0 z-30 border-b-[2.5px] border-[#1D4ED8]/75 dark:border-slate-700 bg-[#FFFDF5]/95 dark:bg-slate-900/95 backdrop-blur-md">
         <div className="max-w-6xl mx-auto px-3 sm:px-6 h-14 lg:h-16 flex items-center justify-between gap-2 lg:gap-4">
           {/* Zone 1: Brand Wordmark + golden 5М poster pill + subtle live clock */}
@@ -519,6 +650,7 @@ export default function App() {
                       : 'Дневник ДЗ',
                 },
                 { id: 'gradebook', label: 'Журнал' },
+                { id: 'study', label: 'Темы' },
                 { id: 'leaderboard', label: 'Топ класса' },
                 { id: 'chat', label: 'Чат' },
                 { id: 'settings', label: 'Настройки' },
@@ -636,6 +768,27 @@ export default function App() {
             <HomeworkView
               homework={homework}
               onAddHomework={handleAddHomework}
+              onAddHomeworkBatch={handleAddHomeworkBatch}
+              onApplySubjectLink={(subjectName, url) =>
+                handleUpdateSettings({
+                  subjectLinks: {
+                    ...settings.subjectLinks,
+                    [subjectName]: url,
+                  },
+                })
+              }
+              onAddCustomLink={(title, url) =>
+                handleUpdateSettings({
+                  customLinks: [
+                    ...(settings.customLinks || []),
+                    {
+                      id: `lnk-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
+                      title,
+                      url,
+                    },
+                  ],
+                })
+              }
               onEditHomework={handleEditHomework}
               onToggleHomework={handleToggleHomework}
               onDeleteHomework={handleDeleteHomework}
@@ -667,6 +820,16 @@ export default function App() {
               enableAnimations={settings.enableAnimations}
               animationIntensity={effectiveIntensity}
               borderStyle={settings.borderStyle}
+            />
+          )}
+
+          {activeTab === 'study' && (
+            <StudyHubView
+              frameColorHex={activeTheme.frameOuterHex}
+              enableAnimations={settings.enableAnimations}
+              animationIntensity={effectiveIntensity}
+              borderStyle={settings.borderStyle}
+              onReaderOpenChange={setIsInsideBookReader}
             />
           )}
 
@@ -715,7 +878,7 @@ export default function App() {
       </main>
 
       {/* Clean Footer with safe bottom spacing above mobile/tablet dock */}
-      {!isChatTab && (
+      {!isChatTab && !(activeTab === 'study' && isInsideBookReader) && (
         <footer className="relative z-10 border-t border-[#DCE8F5] dark:border-slate-800 bg-[#FFFDF5]/85 dark:bg-slate-900/85 pt-4 pb-24 lg:pb-4 px-4 sm:px-6">
           <div className="max-w-6xl mx-auto flex flex-col sm:flex-row items-center justify-between gap-2 text-center sm:text-left text-xs text-[#475569] dark:text-slate-400">
             <span>
@@ -728,8 +891,8 @@ export default function App() {
         </footer>
       )}
 
-      {/* Bottom Dock Tabs (Shown on full-screen Chat Selector; hidden inside an open chat so conversations fill 100% of the screen) */}
-      {(!isChatTab || !isInsideOpenChat) && (
+      {/* Bottom Dock Tabs (hidden inside an open chat or inside an open book reader so reading fills 100% of the screen) */}
+      {(!isChatTab || !isInsideOpenChat) && !(activeTab === 'study' && isInsideBookReader) && (
       <nav
         aria-label="Нижняя док-панель"
         className={
@@ -749,8 +912,8 @@ export default function App() {
           <div
             className={
               isChatTab
-                ? 'grid grid-cols-6 gap-1 sm:gap-2'
-                : 'grid grid-cols-6 gap-0.5 sm:gap-1 p-1 rounded-[1.1rem] bg-[#FFFDF5]/95 dark:bg-slate-900/95 border-2 border-[#0E2954]/85 dark:border-slate-700 backdrop-blur-md'
+                ? 'grid grid-cols-7 gap-1 sm:gap-2'
+                : 'grid grid-cols-7 gap-0.5 sm:gap-1 p-1 rounded-[1.1rem] bg-[#FFFDF5]/95 dark:bg-slate-900/95 border-2 border-[#0E2954]/85 dark:border-slate-700 backdrop-blur-md'
             }
           >
             {(
@@ -773,6 +936,12 @@ export default function App() {
                   label: 'Журнал',
                   shortLabel: 'Журнал',
                   Icon: BookOpen,
+                },
+                {
+                  id: 'study' as const,
+                  label: 'Темы',
+                  shortLabel: 'Темы',
+                  Icon: GraduationCap,
                 },
                 {
                   id: 'leaderboard' as const,
@@ -839,6 +1008,7 @@ export default function App() {
       </nav>
       )}
       <OfflineIndicator />
+      <NotificationToastHost onNavigateTab={handleSelectTab} />
     </div>
   );
 }

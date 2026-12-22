@@ -62,6 +62,7 @@ import {
 import { AppHelpModal } from './AppHelpModal';
 import { InstallGuideModal } from './PWAInstallBanner';
 import { PosterFrame, PosterHeroHeader } from './PosterHeader';
+import { copyTextSafely } from '../utils/clipboard';
 import { ReportCardModal } from './ReportCardModal';
 
 interface ScheduleViewProps {
@@ -360,12 +361,10 @@ export const ScheduleView: React.FC<ScheduleViewProps> = ({
         lines.push(...(lessons as string[]));
       }
     }
-    try {
-      await navigator.clipboard.writeText(lines.join('\n'));
+    const ok = await copyTextSafely(lines.join('\n'));
+    if (ok) {
       setCopiedNotice(true);
       window.setTimeout(() => setCopiedNotice(false), 2200);
-    } catch {
-      // Ignore clipboard failure
     }
   };
 
