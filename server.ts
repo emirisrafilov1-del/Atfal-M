@@ -2390,6 +2390,100 @@ async function startServer() {
     }
   });
 
+  const pushRateLimitTimestamps: number[] = [];
+  let lastPushSentAtMs = 0;
+
+  app.post('/api/push/send', async (req, res) => {
+    if (req.get('X-Requested-With') !== 'AtfalSchool') {
+      res.status(403).json({ ok: false, error: 'Недопустимый источник запроса.' });
+      return;
+    }
+
+    const webpushrKey = process.env.WEBPUSHR_KEY?.trim();
+    const webpushrAuthToken = process.env.WEBPUSHR_AUTH_TOKEN?.trim();
+    if (!webpushrKey || !webpushrAuthToken) {
+      res.status(503).json({
+        ok: false,
+        configured: false,
+        error: 'Добавьте секреты WEBPUSHR_KEY и WEBPUSHR_AUTH_TOKEN в Settings → Secrets.',
+      });
+      return;
+    }
+
+    const now = Date.now();
+    if (now - lastPushSentAtMs < 5000) {
+      res.status(429).json({ ok: false, error: 'Слишком частая отправка уведомлений.' });
+      return;
+    }
+    while (pushRateLimitTimestamps.length > 0 && now - pushRateLimitTimestamps[0] > 60_000) {
+      pushRateLimitTimestamps.shift();
+    }
+    if (pushRateLimitTimestamps.length >= 10) {
+      res.status(429).json({ ok: false, error: 'Превышен лимит уведомлений в минуту.' });
+      return;
+    }
+
+    const rawTitle = typeof req.body?.title === 'string' ? req.body.title.trim() : '';
+    const rawMessage = typeof req.body?.message === 'string' ? req.body.message.trim() : '';
+    const rawTargetUrl = typeof req.body?.target_url === 'string' ? req.body.target_url.trim() : '';
+
+    if (!rawMessage) {
+      res.status(400).json({ ok: false, error: 'Пустой текст уведомления.' });
+      return;
+    }
+
+    const title = (rawTitle || 'Новое сообщение в чате').slice(0, 100);
+    const message = rawMessage.slice(0, 240);
+
+    let safeTargetUrl = OFFICIAL_APP_URL;
+    if (rawTargetUrl) {
+      try {
+        const parsed = new URL(rawTargetUrl);
+        if (
+          parsed.protocol === 'https:' &&
+          (parsed.hostname === 'atfal-m.pages.dev' || parsed.hostname.endsWith('.atfal-m.pages.dev'))
+        ) {
+          safeTargetUrl = parsed.toString();
+        }
+      } catch {
+        safeTargetUrl = OFFICIAL_APP_URL;
+      }
+    }
+
+    try {
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), 8000);
+      const upstream = await fetch('https://api.webpushr.com/v1/notification/send/all', {
+        method: 'POST',
+        headers: {
+          webpushrKey,
+          webpushrAuthToken,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+          title,
+          message,
+          target_url: safeTargetUrl,
+        }),
+        signal: controller.signal,
+      });
+      clearTimeout(timer);
+
+      if (!upstream.ok) {
+        console.error(`Webpushr send failed with status ${upstream.status}`);
+        res.status(502).json({ ok: false, error: 'Сервис уведомлений отклонил запрос.' });
+        return;
+      }
+
+      lastPushSentAtMs = now;
+      pushRateLimitTimestamps.push(now);
+      res.json({ ok: true });
+    } catch {
+      console.error('Webpushr send network error');
+      res.status(502).json({ ok: false, error: 'Не удалось отправить push-уведомление.' });
+    }
+  });
+
   app.get('/api/sheet', async (req, res) => {
     const target = String(req.query.url || '').trim();
     if (!target) {

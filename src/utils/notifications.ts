@@ -156,6 +156,32 @@ export function syncWebpushrAttributes(attrs: Record<string, string>): void {
   }
 }
 
+export async function triggerBackgroundChatPush(payload: {
+  title?: string;
+  message: string;
+  targetUrl?: string;
+}): Promise<boolean> {
+  const cleanMessage = payload.message.trim().slice(0, 240);
+  if (!cleanMessage) return false;
+  try {
+    const res = await fetch('/api/push/send', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'X-Requested-With': 'AtfalSchool',
+      },
+      body: JSON.stringify({
+        title: (payload.title || 'Новое сообщение в чате').trim().slice(0, 100),
+        message: cleanMessage,
+        target_url: payload.targetUrl || 'https://atfal-m.pages.dev',
+      }),
+    });
+    return res.ok;
+  } catch {
+    return false;
+  }
+}
+
 export function hasSentPersistentNotification(key: string): boolean {
   try {
     const raw = localStorage.getItem(SENT_KEYS_STORAGE_KEY);

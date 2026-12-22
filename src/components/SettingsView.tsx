@@ -335,6 +335,11 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           </div>
         </div>
 
+        {/* Prominent Notifications Control at the very top of Settings */}
+        <div className="mt-3">
+          <NotificationSettingsCard />
+        </div>
+
         {/* Compact 5-Shelf Navigation Bar */}
         <div className="mt-3 grid grid-cols-5 gap-1 p-1 bg-[#F1F5F9] dark:bg-slate-800/80 rounded-xl">
           {SETTINGS_SHELVES.map(({ id, label, Icon }) => {
@@ -1362,8 +1367,6 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                 </button>
               </div>
             </div>
-
-            <NotificationSettingsCard />
           </motion.div>
         )}
 

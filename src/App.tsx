@@ -4,7 +4,6 @@ import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
 import {
   BookOpen,
   CalendarDays,
-  GraduationCap,
   MessageSquare,
   NotebookPen,
   SlidersHorizontal,
@@ -18,8 +17,10 @@ import { OfflineIndicator } from './components/PWAInstallBanner';
 import { ScheduleView } from './components/ScheduleView';
 import { SchoolBackdrop } from './components/SchoolBackdrop';
 import { SettingsView } from './components/SettingsView';
-import { StudyHubView } from './components/StudyHubView';
-import { NotificationToastHost } from './components/NotificationCenterUI';
+import {
+  NotificationToastHost,
+  StartupNotificationPrompt,
+} from './components/NotificationCenterUI';
 import {
   sendAppNotification,
   syncWebpushrAttributes,
@@ -142,7 +143,6 @@ export default function App() {
   const prefersReduced = useReducedMotion();
   const [activeTab, setActiveTab] = useState<AppTab>('schedule');
   const [isInsideOpenChat, setIsInsideOpenChat] = useState(false);
-  const [isInsideBookReader, setIsInsideBookReader] = useState(false);
   const [subjectHint, setSubjectHint] = useState<string | null>(null);
 
   const schedule = INITIAL_SCHEDULE_5M;
@@ -580,9 +580,6 @@ export default function App() {
     if (tab !== 'chat') {
       setIsInsideOpenChat(false);
     }
-    if (tab !== 'study') {
-      setIsInsideBookReader(false);
-    }
     window.scrollTo({ top: 0, behavior: 'smooth' });
   }, []);
 
@@ -603,8 +600,8 @@ export default function App() {
         animationIntensity={effectiveIntensity}
       />
 
-      {/* Sticky Top Navigation Bar (hidden on full-screen Chat tab or inside open book reader) */}
-      {!isChatTab && !(activeTab === 'study' && isInsideBookReader) && (
+      {/* Sticky Top Navigation Bar (hidden on full-screen Chat tab) */}
+      {!isChatTab && (
       <header className="sticky top-0 z-30 border-b-[2.5px] border-[#1D4ED8]/75 dark:border-slate-700 bg-[#FFFDF5]/95 dark:bg-slate-900/95 backdrop-blur-md">
         <div className="max-w-6xl mx-auto px-3 sm:px-6 h-14 lg:h-16 flex items-center justify-between gap-2 lg:gap-4">
           {/* Zone 1: Brand Wordmark + golden 5М poster pill + subtle live clock */}
@@ -650,7 +647,6 @@ export default function App() {
                       : 'Дневник ДЗ',
                 },
                 { id: 'gradebook', label: 'Журнал' },
-                { id: 'study', label: 'Темы' },
                 { id: 'leaderboard', label: 'Топ класса' },
                 { id: 'chat', label: 'Чат' },
                 { id: 'settings', label: 'Настройки' },
@@ -823,16 +819,6 @@ export default function App() {
             />
           )}
 
-          {activeTab === 'study' && (
-            <StudyHubView
-              frameColorHex={activeTheme.frameOuterHex}
-              enableAnimations={settings.enableAnimations}
-              animationIntensity={effectiveIntensity}
-              borderStyle={settings.borderStyle}
-              onReaderOpenChange={setIsInsideBookReader}
-            />
-          )}
-
           {activeTab === 'leaderboard' && (
             <LeaderboardPage
               hasToken={hasToken}
@@ -878,7 +864,7 @@ export default function App() {
       </main>
 
       {/* Clean Footer with safe bottom spacing above mobile/tablet dock */}
-      {!isChatTab && !(activeTab === 'study' && isInsideBookReader) && (
+      {!isChatTab && (
         <footer className="relative z-10 border-t border-[#DCE8F5] dark:border-slate-800 bg-[#FFFDF5]/85 dark:bg-slate-900/85 pt-4 pb-24 lg:pb-4 px-4 sm:px-6">
           <div className="max-w-6xl mx-auto flex flex-col sm:flex-row items-center justify-between gap-2 text-center sm:text-left text-xs text-[#475569] dark:text-slate-400">
             <span>
@@ -891,8 +877,8 @@ export default function App() {
         </footer>
       )}
 
-      {/* Bottom Dock Tabs (hidden inside an open chat or inside an open book reader so reading fills 100% of the screen) */}
-      {(!isChatTab || !isInsideOpenChat) && !(activeTab === 'study' && isInsideBookReader) && (
+      {/* Bottom Dock Tabs (hidden inside an open chat) */}
+      {(!isChatTab || !isInsideOpenChat) && (
       <nav
         aria-label="Нижняя док-панель"
         className={
@@ -912,8 +898,8 @@ export default function App() {
           <div
             className={
               isChatTab
-                ? 'grid grid-cols-7 gap-1 sm:gap-2'
-                : 'grid grid-cols-7 gap-0.5 sm:gap-1 p-1 rounded-[1.1rem] bg-[#FFFDF5]/95 dark:bg-slate-900/95 border-2 border-[#0E2954]/85 dark:border-slate-700 backdrop-blur-md'
+                ? 'grid grid-cols-6 gap-1 sm:gap-2'
+                : 'grid grid-cols-6 gap-0.5 sm:gap-1 p-1 rounded-[1.1rem] bg-[#FFFDF5]/95 dark:bg-slate-900/95 border-2 border-[#0E2954]/85 dark:border-slate-700 backdrop-blur-md'
             }
           >
             {(
@@ -936,12 +922,6 @@ export default function App() {
                   label: 'Журнал',
                   shortLabel: 'Журнал',
                   Icon: BookOpen,
-                },
-                {
-                  id: 'study' as const,
-                  label: 'Темы',
-                  shortLabel: 'Темы',
-                  Icon: GraduationCap,
                 },
                 {
                   id: 'leaderboard' as const,
@@ -1009,6 +989,7 @@ export default function App() {
       )}
       <OfflineIndicator />
       <NotificationToastHost onNavigateTab={handleSelectTab} />
+      <StartupNotificationPrompt />
     </div>
   );
 }

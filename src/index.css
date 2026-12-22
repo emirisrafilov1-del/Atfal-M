@@ -193,3 +193,18 @@ html.dark .notebook-grid-paper {
     color: #112A56 !important;
   }
 }
+
+/* Hide Webpushr's floating bell icon so it never overlaps the bottom dock */
+#webpushr-bell-optin,
+#webpushr-bell-wrapper,
+#webpushr-prompt-wrapper,
+.webpushr-prompt-wrapper,
+#webpushr-bell,
+div[id^="webpushr-bell"],
+div[class^="webpushr-bell"],
+#webpushr-subscriber-bell {
+  display: none !important;
+  visibility: hidden !important;
+  pointer-events: none !important;
+}
+

@@ -60,6 +60,7 @@ import {
   maskStudentName,
 } from '../utils/studentAnalytics';
 import { AppHelpModal } from './AppHelpModal';
+import { CompactNotificationButton } from './NotificationCenterUI';
 import { InstallGuideModal } from './PWAInstallBanner';
 import { PosterFrame, PosterHeroHeader } from './PosterHeader';
 import { copyTextSafely } from '../utils/clipboard';
@@ -830,6 +831,8 @@ export const ScheduleView: React.FC<ScheduleViewProps> = ({
             <HelpCircle className="w-3.5 h-3.5 shrink-0" />
             Подсказки
           </motion.button>
+
+          <CompactNotificationButton />
 
           <motion.button
             type="button"

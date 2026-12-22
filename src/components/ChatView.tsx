@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { sendAppNotification } from '../utils/notifications';
+import { sendAppNotification, triggerBackgroundChatPush } from '../utils/notifications';
 import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
 import {
   AlertTriangle,
@@ -2680,6 +2680,25 @@ const ChatViewInner: React.FC<ChatViewProps> = ({
             });
           }
         }
+
+        // Trigger background Webpushr push notification via secure server endpoint
+        const pushPreview = composedText.trim()
+          ? composedText.trim()
+          : imagePayload
+            ? 'Отправлена фотография'
+            : voicePayload
+              ? 'Отправлено голосовое сообщение'
+              : 'Новое сообщение';
+        const pushTitle =
+          activeChannelTab === 'broadcast'
+            ? 'Новое объявление в чате'
+            : 'Новое сообщение в чате';
+        const pushSender = ustazProfile?.displayName || studentSession?.studentName || '';
+        void triggerBackgroundChatPush({
+          title: pushTitle,
+          message: pushSender ? `${pushSender}: ${pushPreview}` : pushPreview,
+          targetUrl: 'https://atfal-m.pages.dev',
+        });
 
         if (enableSound) {
           playSoftChatTone('send');
