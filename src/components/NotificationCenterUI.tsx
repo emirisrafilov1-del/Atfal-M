@@ -18,8 +18,10 @@ import {
   X,
 } from 'lucide-react';
 import {
+  ensureWebpushrBackgroundSubscription,
   getBrowserNotificationPermission,
   InAppNotificationToast,
+  isBackgroundPushActive,
   loadNotificationPrefs,
   NotificationCategory,
   NotificationPrefs,
@@ -29,6 +31,7 @@ import {
   sendAppNotification,
   subscribeNotificationPrefs,
   subscribeNotificationToasts,
+  triggerBackgroundChatPushDetailed,
 } from '../utils/notifications';
 
 const CATEGORY_ICON: Record<NotificationCategory, typeof Bell> = {
@@ -193,12 +196,26 @@ export const NotificationSettingsCard: React.FC = () => {
   >(() => getBrowserNotificationPermission());
   const [justTested, setJustTested] = useState(false);
   const [expanded, setExpanded] = useState(false);
+  const [bgActive, setBgActive] = useState<boolean | null>(null);
+  const [bgBusy, setBgBusy] = useState(false);
+  const [bgFeedback, setBgFeedback] = useState<{ ok: boolean; text: string } | null>(null);
 
   useEffect(() => {
-    return subscribeNotificationPrefs((next) => {
+    let alive = true;
+    void isBackgroundPushActive().then((active) => {
+      if (alive) setBgActive(active);
+    });
+    const unsub = subscribeNotificationPrefs((next) => {
       setPrefs(next);
       setPermission(getBrowserNotificationPermission());
+      void isBackgroundPushActive().then((active) => {
+        if (alive) setBgActive(active);
+      });
     });
+    return () => {
+      alive = false;
+      unsub();
+    };
   }, []);
 
   const updatePref = (patch: Partial<NotificationPrefs>) => {
@@ -210,6 +227,8 @@ export const NotificationSettingsCard: React.FC = () => {
     setPermission(res);
     if (res === 'granted') {
       updatePref({ enabled: true });
+      const active = await isBackgroundPushActive();
+      setBgActive(active);
       sendAppNotification({
         category: 'lessonStart',
         title: 'Уведомления включены',
@@ -217,6 +236,55 @@ export const NotificationSettingsCard: React.FC = () => {
         targetTab: 'schedule',
         forceShow: true,
       });
+    }
+  };
+
+  const handleConnectBackground = async () => {
+    setBgBusy(true);
+    setBgFeedback(null);
+    try {
+      const ok = await ensureWebpushrBackgroundSubscription();
+      const active = await isBackgroundPushActive();
+      setBgActive(active);
+      setBgFeedback(
+        ok && active
+          ? { ok: true, text: 'Фоновые уведомления подключены.' }
+          : {
+              ok: false,
+              text: 'Не удалось подключить фон. Открой сайт по HTTPS (atfal-m.pages.dev) и разреши уведомления.',
+            }
+      );
+    } finally {
+      setBgBusy(false);
+    }
+  };
+
+  const handleTestBackground = async () => {
+    setBgBusy(true);
+    setBgFeedback(null);
+    try {
+      if (permission === 'granted' && !bgActive) {
+        await ensureWebpushrBackgroundSubscription();
+        setBgActive(await isBackgroundPushActive());
+      }
+      const res = await triggerBackgroundChatPushDetailed({
+        title: 'Проверка фонового уведомления',
+        message: 'Если ты это видишь при закрытом сайте — фон работает!',
+        targetUrl: 'https://atfal-m.pages.dev',
+      });
+      if (res.ok) {
+        setBgFeedback({
+          ok: true,
+          text: 'Запрос отправлен в Webpushr. Сверни браузер — пуш придёт на устройство.',
+        });
+      } else {
+        setBgFeedback({
+          ok: false,
+          text: res.error || 'Не удалось отправить фоновый пуш.',
+        });
+      }
+    } finally {
+      setBgBusy(false);
     }
   };
 
@@ -370,6 +438,57 @@ export const NotificationSettingsCard: React.FC = () => {
                     />
                   </span>
                 </button>
+              </div>
+
+              {/* Background Web Push status & action */}
+              <div className="px-3 py-2 rounded-xl bg-white dark:bg-slate-900 border border-[#DCE8F5] dark:border-slate-700 space-y-1.5">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="min-w-0">
+                    <span className="text-[11.5px] font-extrabold text-[#0E2954] dark:text-white">
+                      Фоновые пуши (при закрытом сайте)
+                    </span>
+                    <span
+                      className={`ml-2 inline-block px-1.5 py-0.5 rounded-full text-[10px] font-bold leading-none ${
+                        bgActive
+                          ? 'bg-[#DCFCE7] text-[#166534]'
+                          : 'bg-[#FEF3C7] text-[#92400E]'
+                      }`}
+                    >
+                      {bgActive === null ? 'Проверка...' : bgActive ? 'Подключены' : 'Не подключены'}
+                    </span>
+                  </div>
+                  <div className="flex items-center gap-1.5 shrink-0">
+                    {permission === 'granted' && !bgActive && (
+                      <button
+                        type="button"
+                        disabled={bgBusy}
+                        onClick={() => void handleConnectBackground()}
+                        className="px-2.5 py-1 rounded-lg bg-[#FFE135] border border-[#0E2954] text-[11px] font-black text-[#0E2954] disabled:opacity-50 cursor-pointer"
+                      >
+                        {bgBusy ? '...' : 'Подключить'}
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      disabled={bgBusy || permission !== 'granted'}
+                      onClick={() => void handleTestBackground()}
+                      className="px-2.5 py-1 rounded-lg bg-[#E5F6FE] dark:bg-slate-800 border border-[#93C5FD] dark:border-slate-600 text-[11px] font-bold text-[#0E2954] dark:text-sky-200 disabled:opacity-50 cursor-pointer"
+                    >
+                      {bgBusy ? 'Отправка...' : 'Тест фона'}
+                    </button>
+                  </div>
+                </div>
+                {bgFeedback && (
+                  <p
+                    className={`text-[10.5px] font-semibold leading-snug ${
+                      bgFeedback.ok
+                        ? 'text-[#166534] dark:text-emerald-300'
+                        : 'text-[#B91C1C] dark:text-rose-300'
+                    }`}
+                  >
+                    {bgFeedback.text}
+                  </p>
+                )}
               </div>
 
               {/* Category toggles */}

@@ -55,10 +55,12 @@ export default defineConfig(() => {
           ],
         },
         workbox: {
+          importScripts: ['https://cdn.webpushr.com/sw-server.min.js'],
           maximumFileSizeToCacheInBytes: 6 * 1024 * 1024,
           globPatterns: ['**/*.{js,css,html,ico,png,svg,woff,woff2}'],
+          globIgnores: ['**/webpushr-sw.js'],
           navigateFallback: '/index.html',
-          navigateFallbackDenylist: [/^\/api\//],
+          navigateFallbackDenylist: [/^\/api\//, /^\/webpushr-sw\.js$/],
           runtimeCaching: [
             {
               urlPattern: /^https:\/\/fonts\.googleapis\.com\/.*/i,

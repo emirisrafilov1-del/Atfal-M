@@ -1,1 +1,1 @@
-importScripts('https://webpushr.com');
+importScripts('https://cdn.webpushr.com/sw-server.min.js');

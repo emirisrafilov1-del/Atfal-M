@@ -120,14 +120,94 @@ export function getBrowserNotificationPermission(): NotificationPermission | 'un
   return Notification.permission;
 }
 
-export async function requestAppNotificationPermission(): Promise<NotificationPermission | 'unsupported'> {
-  if (typeof window === 'undefined' || !('Notification' in window)) {
-    return 'unsupported';
+const WEBPUSHR_PUBLIC_KEY =
+  'BCuDAZtRBIlnlsEYAIPo-tN3rqmxOxJhOwxsB0k5kwrGtKVGqZm4G53TlcL27frNXVVD4uSxzO_z3BSne70X9gk';
+
+function urlBase64ToUint8Array(base64String: string): Uint8Array<ArrayBuffer> {
+  const padding = '='.repeat((4 - (base64String.length % 4)) % 4);
+  const base64 = (base64String + padding).replace(/-/g, '+').replace(/_/g, '/');
+  const rawData = window.atob(base64);
+  const buffer = new ArrayBuffer(rawData.length);
+  const outputArray = new Uint8Array(buffer);
+  for (let i = 0; i < rawData.length; ++i) {
+    outputArray[i] = rawData.charCodeAt(i);
   }
+  return outputArray;
+}
+
+function arrayBufferToBase64(buf: ArrayBuffer | null): string | null {
+  if (!buf) return null;
+  const bytes = new Uint8Array(buf);
+  let binary = '';
+  for (let i = 0; i < bytes.byteLength; i++) {
+    binary += String.fromCharCode(bytes[i]);
+  }
+  return window.btoa(binary);
+}
+
+export async function isBackgroundPushActive(): Promise<boolean> {
+  if (
+    typeof window === 'undefined' ||
+    !('Notification' in window) ||
+    !('serviceWorker' in navigator) ||
+    !('PushManager' in window)
+  ) {
+    return false;
+  }
+  if (Notification.permission !== 'granted') return false;
   try {
-    const result = await Notification.requestPermission();
-    // Sync with Webpushr if loaded
-    if (result === 'granted' && typeof window.webpushr === 'function') {
+    const reg = await navigator.serviceWorker.getRegistration('/');
+    if (!reg) return false;
+    const sub = await reg.pushManager.getSubscription();
+    return Boolean(sub);
+  } catch {
+    return false;
+  }
+}
+
+export async function ensureWebpushrBackgroundSubscription(): Promise<boolean> {
+  if (
+    typeof window === 'undefined' ||
+    !('Notification' in window) ||
+    !('serviceWorker' in navigator) ||
+    !('PushManager' in window)
+  ) {
+    return false;
+  }
+  if (Notification.permission !== 'granted') return false;
+
+  try {
+    const reg = await Promise.race<ServiceWorkerRegistration | null>([
+      navigator.serviceWorker.ready,
+      new Promise<null>((resolve) => window.setTimeout(() => resolve(null), 5000)),
+    ]);
+    if (!reg) return false;
+
+    let sub = await reg.pushManager.getSubscription();
+    if (!sub) {
+      sub = await reg.pushManager.subscribe({
+        userVisibleOnly: true,
+        applicationServerKey: urlBase64ToUint8Array(WEBPUSHR_PUBLIC_KEY),
+      });
+    }
+
+    const body = {
+      endpoint: sub.endpoint,
+      key: arrayBufferToBase64(sub.getKey('p256dh')),
+      token: arrayBufferToBase64(sub.getKey('auth')),
+      site_id: WEBPUSHR_PUBLIC_KEY,
+      type: 'POST',
+      old: '',
+      welcome_notification: 0,
+      timezone: new Date().getTimezoneOffset(),
+    };
+
+    const res = await fetch('https://subscriber.webpushr.com/subscribe/', {
+      method: 'POST',
+      body: JSON.stringify(body),
+    });
+
+    if (typeof window.webpushr === 'function') {
       try {
         window.webpushr('attributes', {
           class: '5M',
@@ -137,6 +217,23 @@ export async function requestAppNotificationPermission(): Promise<NotificationPe
       } catch {
         // Ignore third-party SDK errors
       }
+    }
+
+    return res.ok;
+  } catch {
+    return false;
+  }
+}
+
+export async function requestAppNotificationPermission(): Promise<NotificationPermission | 'unsupported'> {
+  if (typeof window === 'undefined' || !('Notification' in window)) {
+    return 'unsupported';
+  }
+  try {
+    const result = await Notification.requestPermission();
+    // Register directly with Webpushr on the unified /sw.js so background push works immediately
+    if (result === 'granted') {
+      await ensureWebpushrBackgroundSubscription();
     }
     return result;
   } catch {
@@ -156,13 +253,19 @@ export function syncWebpushrAttributes(attrs: Record<string, string>): void {
   }
 }
 
-export async function triggerBackgroundChatPush(payload: {
+export interface BackgroundPushResult {
+  ok: boolean;
+  status?: number;
+  error?: string;
+}
+
+export async function triggerBackgroundChatPushDetailed(payload: {
   title?: string;
   message: string;
   targetUrl?: string;
-}): Promise<boolean> {
+}): Promise<BackgroundPushResult> {
   const cleanMessage = payload.message.trim().slice(0, 240);
-  if (!cleanMessage) return false;
+  if (!cleanMessage) return { ok: false, error: 'Пустое сообщение' };
   try {
     const res = await fetch('/api/push/send', {
       method: 'POST',
@@ -176,10 +279,35 @@ export async function triggerBackgroundChatPush(payload: {
         target_url: payload.targetUrl || 'https://atfal-m.pages.dev',
       }),
     });
-    return res.ok;
+    if (res.ok) return { ok: true, status: res.status };
+    let errorText = '';
+    try {
+      const data = (await res.json()) as { error?: string; configured?: boolean };
+      if (data.configured === false || res.status === 503) {
+        errorText = 'На сервере не заданы секреты Webpushr.';
+      } else if (data.error) {
+        errorText = data.error;
+      }
+    } catch {
+      // Ignore JSON parse errors
+    }
+    return {
+      ok: false,
+      status: res.status,
+      error: errorText || `Ошибка сервера (${res.status})`,
+    };
   } catch {
-    return false;
+    return { ok: false, error: 'Нет соединения с сервером push' };
   }
+}
+
+export async function triggerBackgroundChatPush(payload: {
+  title?: string;
+  message: string;
+  targetUrl?: string;
+}): Promise<boolean> {
+  const res = await triggerBackgroundChatPushDetailed(payload);
+  return res.ok;
 }
 
 export function hasSentPersistentNotification(key: string): boolean {
